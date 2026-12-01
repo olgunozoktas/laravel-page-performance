@@ -6,11 +6,9 @@ namespace Olgun\PagePerformance;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Http\Kernel;
-use Illuminate\Contracts\Session\Session;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Client\Events\RequestSending;
 use Illuminate\Http\Request;
-use Illuminate\Session\SessionManager;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -45,6 +43,8 @@ final class PageMeasurer
     private bool $capturingQueries = false;
 
     private ?string $basePathPrefix = null;
+
+    private ?string $defaultGuard = null;
 
     private OutboundCalls $outbound;
 
@@ -86,6 +86,7 @@ final class PageMeasurer
     private function measureAs(MeasurableRoute $route, MeasurableRequest $request, ?int $queryBudget = null, bool $budgetsApply = false): PageResult
     {
         $this->outbound ??= new OutboundCalls;
+        $this->defaultGuard ??= Auth::getDefaultDriver();
 
         $profile = new LivewireProfile;
         $profile->subscribe();
@@ -131,6 +132,7 @@ final class PageMeasurer
             }
 
             ExternalBladeBridge::detachTracer();
+            SessionGuardHelper::reset($this->defaultGuard);
         }
     }
 
@@ -280,6 +282,7 @@ final class PageMeasurer
         $bladeProfiler->reset();
         $this->records = [];
         $this->outbound->reset();
+        SessionGuardHelper::reset($this->defaultGuard);
     }
 
     private static function processCpuMs(): float
@@ -339,19 +342,7 @@ final class PageMeasurer
         $request = Request::create($measurable->path, $measurable->method, server: $measurable->server(), content: $measurable->content());
 
         if ($this->actingAs instanceof Authenticatable) {
-            Auth::guard('web')->setUser($this->actingAs);
-
-            $session = resolve(SessionManager::class)->driver();
-
-            // The manager types its driver as mixed. A request without a real
-            // session simply measures the guest page, which is a wrong answer
-            // rather than a missing one, so this refuses instead.
-            throw_unless($session instanceof Session, RuntimeException::class, 'The session driver is not a session, so an authenticated page cannot be measured.');
-
-            $session->setId(Str::random(40));
-            $session->start();
-            $session->put(Auth::getName(), $this->actingAs->getAuthIdentifier());
-            $request->setLaravelSession($session);
+            SessionGuardHelper::authenticate($request, $this->actingAs);
         }
 
         return resolve(Kernel::class)->handle($request);

@@ -75,13 +75,15 @@ final class BladeAttributeBag extends ComponentAttributeBag
             }
         }
 
+        $nonAppendable = [];
+
         foreach ($this->attributes as $key => $value) {
             $isAppendable = $key === 'class'
                 || $key === 'style'
                 || (isset($attributeDefaults[$key]) && $attributeDefaults[$key] instanceof AppendableAttributeValue);
 
             if (! $isAppendable) {
-                $result[$key] = $value;
+                $nonAppendable[$key] = $value;
 
                 continue;
             }
@@ -107,6 +109,10 @@ final class BladeAttributeBag extends ComponentAttributeBag
             } else {
                 $result[$key] = $defaultsStr.' '.$valueStr;
             }
+        }
+
+        foreach ($nonAppendable as $key => $value) {
+            $result[$key] = $value;
         }
 
         return new self($result);
@@ -230,9 +236,7 @@ final class BladeAttributeBag extends ComponentAttributeBag
 
         foreach ($classList as $class => $constraint) {
             if (is_numeric($class)) {
-                if (is_string($constraint) && $constraint !== '') {
-                    $classes[] = $constraint;
-                }
+                $classes[] = is_scalar($constraint) || $constraint instanceof \Stringable ? (string) $constraint : '';
             } elseif ($constraint) {
                 $classes[] = (string) $class;
             }
@@ -250,9 +254,8 @@ final class BladeAttributeBag extends ComponentAttributeBag
 
         foreach ($styleList as $style => $constraint) {
             if (is_numeric($style)) {
-                if (is_string($constraint) && $constraint !== '') {
-                    $styles[] = rtrim($constraint, ';').';';
-                }
+                $str = is_scalar($constraint) || $constraint instanceof \Stringable ? (string) $constraint : '';
+                $styles[] = rtrim($str, ';').';';
             } elseif ($constraint) {
                 $styles[] = rtrim((string) $style, ';').';';
             }

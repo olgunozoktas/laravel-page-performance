@@ -6,7 +6,6 @@ namespace Olgun\PagePerformance\Console;
 
 use Illuminate\Console\Command;
 use Illuminate\Contracts\Auth\Authenticatable;
-use Illuminate\Support\Facades\Auth;
 use InvalidArgumentException;
 use Olgun\PagePerformance\BaselineComparator;
 use Olgun\PagePerformance\LivewireProfile;
@@ -17,6 +16,7 @@ use Olgun\PagePerformance\PageReport;
 use Olgun\PagePerformance\PageResult;
 use Olgun\PagePerformance\RequestMeasurement;
 use Olgun\PagePerformance\RouteCatalogue;
+use Olgun\PagePerformance\SessionGuardHelper;
 use Olgun\PagePerformance\Watchdog;
 
 /**
@@ -234,13 +234,7 @@ final class MeasurePages extends Command
             return null;
         }
 
-        $provider = Auth::createUserProvider(config()->string('auth.guards.web.provider', 'users'));
-
-        $user = $provider?->retrieveByCredentials(['email' => $as]);
-
-        if (! $user instanceof Authenticatable && ctype_digit($as)) {
-            $user = $provider?->retrieveById($as);
-        }
+        $user = SessionGuardHelper::resolveActor($as);
 
         if (! $user instanceof Authenticatable) {
             $this->components->warn(sprintf('No user matched "%s" through the configured provider. Only public pages will be measured.', $as));

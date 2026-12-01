@@ -1,6 +1,8 @@
 # The compile tier must give the same HTML as standard Blade
 
 Created: 2026-12-01 (UTC)
+Approved: 2026-12-02 (UTC)
+Done: 2026-12-02 (UTC) — fixed all 4 compile-tier HTML parity cases (incremental nested slot extraction, conditional slot fallback, `@props` `??` null fallback, non-`@props` attribute variables, `$__boundKeys` escaping, exact `BladeAttributeBag` spacing/order and whitespace), added `php artisan perf:blade-parity`, and proved with byte-for-byte Pest tests and isolated mutation checks.
 Priority: **P2**
 Tags: idea, back-end, blade-optimizer
 Group: Blade optimizer
@@ -39,12 +41,12 @@ The differences that were seen, each in a neutral form:
 
 ## Items
 
-- [ ] A parity test fixture for each case above: render with standard Blade and with the compile tier, and compare
+- [x] A parity test fixture for each case above: render with standard Blade and with the compile tier, and compare
       the HTML byte for byte.
-- [ ] Fix slot closures so that they see the variables of the scope that defines the slot (case 1).
-- [ ] Fix the slot and prop presence checks in compiled components (case 2).
-- [ ] Keep attribute escaping the same as `ComponentAttributeBag` (case 3).
-- [ ] Optionally a `perf:blade-parity <url>…` command that renders pages with the optimizer off and on and prints
+- [x] Fix slot closures so that they see the variables of the scope that defines the slot (case 1).
+- [x] Fix the slot and prop presence checks in compiled components (case 2).
+- [x] Keep attribute escaping the same as `ComponentAttributeBag` (case 3).
+- [x] Optionally a `perf:blade-parity <url>…` command that renders pages with the optimizer off and on and prints
       the first difference of each page, so an application can check before it turns the optimizer on.
 
 ## Acceptance

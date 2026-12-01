@@ -101,7 +101,7 @@ final readonly class FoldSafePropAnalyzer
 
     private static function extractRawPhpBlocks(string $source): string
     {
-        $pattern = '/@php\b(?:\s*\(.*?\))?.*?@endphp|<\?(?:php|=).*?\?>/s';
+        $pattern = '/@php(?!\s*\()\b.*?@endphp|@php\s*\([^)]*\)|<\?(?:php|=).*?\?>/s';
 
         if (preg_match_all($pattern, $source, $matches) === 0) {
             return '';
@@ -112,6 +112,6 @@ final readonly class FoldSafePropAnalyzer
 
     private static function stripRawPhpBlocks(string $source): string
     {
-        return preg_replace('/@php\b(?:\s*\(.*?\))?.*?@endphp|<\?(?:php|=).*?\?>/s', '', $source) ?? $source;
+        return preg_replace('/@php(?!\s*\()\b.*?@endphp|@php\s*\([^)]*\)|<\?(?:php|=).*?\?>/s', '', $source) ?? $source;
     }
 }

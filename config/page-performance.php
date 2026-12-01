@@ -131,6 +131,13 @@ return [
     'host' => env('PAGE_PERFORMANCE_HOST'),
 
     /*
+     * Session guard used when signing in with `--as=` on `perf:pages` and
+     * `perf:blade-parity`. Keeps the session key bound to the session guard
+     * even after a token-guard API route changes the default guard in-process.
+     */
+    'guard' => env('PAGE_PERFORMANCE_GUARD', 'web'),
+
+    /*
      * Built-in Blade component optimizer (compiled functions, bounded request
      * memoization, compile-time static folding with `@unblaze`).
      *
