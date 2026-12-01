@@ -326,3 +326,23 @@ it('strips leading comment-only PHP tags to avoid ob_start and keeps fast memoKe
     $rt->flushState();
     expect($ref->getValue($rt))->toBeEmpty();
 });
+
+it('re-resolves BladeRuntime automatically when the Laravel application container is refreshed across tests', function (): void {
+    PagePerformance::optimize()->in($this->compDir);
+    File::put($this->compDir.'/refresh-safe.blade.php', '<span>{{ $slot }}</span>');
+    $host = $this->compDir.'/refresh-host.blade.php';
+    File::put($host, '<x-perf::refresh-safe>{{ $msg }}</x-perf::refresh-safe>');
+
+    $firstRuntime = BladeRuntime::instance();
+    expect(view()->file($host, ['msg' => 'First'])->render())->toBe('<span>First</span>');
+
+    // Simulate a subsequent Pest/PHPUnit test where the previous container is flushed and a new Application boots
+    // without user code calling BladeRuntime::clearInstance().
+    $this->refreshApplication();
+    Blade::anonymousComponentPath($this->compDir, 'perf');
+    PagePerformance::optimize()->in($this->compDir);
+
+    $secondRuntime = BladeRuntime::instance();
+    expect($secondRuntime)->not->toBe($firstRuntime)
+        ->and(view()->file($host, ['msg' => 'Second'])->render())->toBe('<span>Second</span>');
+});

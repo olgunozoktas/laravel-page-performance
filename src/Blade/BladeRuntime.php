@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance\Blade;
 
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ViewErrorBag;
 use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
@@ -48,12 +49,14 @@ final class BladeRuntime
 
     public static function instance(): self
     {
-        if (self::$instance instanceof self) {
+        $current = Container::getInstance();
+
+        if (self::$instance instanceof self && self::$instance->app === $current) {
             return self::$instance;
         }
 
         /** @var self $resolved */
-        $resolved = app(self::class);
+        $resolved = $current->make(self::class);
         self::$instance = $resolved;
 
         return $resolved;
