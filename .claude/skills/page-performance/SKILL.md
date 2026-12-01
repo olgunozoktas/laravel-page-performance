@@ -1,6 +1,6 @@
 ---
 name: page-performance
-description: Use when a Laravel page is slow, before optimizing queries, Livewire snapshots, SEO, or Core Web Vitals, or when running perf:pages, perf:requests, perf:audit, perf:blade-plan, perf:trace, CI baselines, or /_perf/profiler.
+description: "Use when profiling or auditing Laravel speed, queries, Livewire, SEO, or CWV: perf:pages, perf:requests, perf:audit, perf:blade-plan, perf:trace, /_perf/profiler."
 ---
 
 # Laravel Page Performance
