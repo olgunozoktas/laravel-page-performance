@@ -141,6 +141,7 @@ return [
     'blade' => [
         'enabled' => env('PAGE_PERFORMANCE_BLADE_ENABLED', true),
         'auto_vendor_anonymous' => false,
+        'minify_whitespace' => false,
         'memo_limit' => 2_048,
         'strict_fold' => false,
         'paths' => [],

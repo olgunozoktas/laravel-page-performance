@@ -36,6 +36,8 @@ final readonly class RequestMeasurement
         public array $childMs = [],
         public ?HtmlAuditResult $htmlAudit = null,
         public array $bladeProfile = [],
+        public float $cpuMs = 0.0,
+        public float $peakMemoryMb = 0.0,
     ) {}
 
     /**

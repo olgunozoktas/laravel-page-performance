@@ -33,7 +33,7 @@ final readonly class FoldSafetyChecker
         '/\b(?:rand|mt_rand|random_int|random_bytes|uniqid)\s*\(|\bStr::(?:random|uuid|ulid)\s*\(/' => 'random or unique id call would freeze one value forever',
         '/\b(?:route|url|action|asset)\s*\(/' => 'URL helper depends on runtime host/scheme or current request',
         '/\b(?:__|trans|trans_choice)\s*\(|@lang\s*\(|->getLocale\s*\(/' => 'translation/locale helper depends on the active locale',
-        '/\bDB::/' => 'database query must not run at template compile time',
+        '/\bDB::/' => 'database query must not run at view compile time',
         '/\$component\b/' => '$component is not available in compiled anonymous components',
     ];
 

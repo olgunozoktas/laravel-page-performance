@@ -44,8 +44,10 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             $compiledRoot = config()->string('view.compiled', storage_path('framework/views'));
             $cacheDir = rtrim($compiledRoot, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.'perf-blade';
             $memoLimit = config()->integer('page-performance.blade.memo_limit', 2_048);
+            /** @var BladeConfig $bladeConfig */
+            $bladeConfig = $app->make(BladeConfig::class);
 
-            return new BladeRuntime($app, $view, $blade, $cacheDir, $memoLimit);
+            return new BladeRuntime($app, $view, $blade, $cacheDir, $memoLimit, $bladeConfig);
         });
 
         $this->app->singleton(BladeCompiler::class, function (Application $app): BladeCompiler {
@@ -99,6 +101,10 @@ final class PagePerformanceServiceProvider extends ServiceProvider
 
         if (config()->boolean('page-performance.blade.auto_vendor_anonymous', false)) {
             $bladeConfig->includeVendorAnonymous(true);
+        }
+
+        if (config()->boolean('page-performance.blade.minify_whitespace', false)) {
+            $bladeConfig->minifyWhitespace(true);
         }
 
         /** @var array<int|string, mixed> $paths */

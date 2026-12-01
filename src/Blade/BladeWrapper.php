@@ -31,8 +31,13 @@ final readonly class BladeWrapper
         return 'perf_blade_'.hash('xxh128', $real !== false ? $real : $path);
     }
 
-    public function wrap(string $source, string $path, bool $folding = false, ?string $customFunctionName = null): string
-    {
+    public function wrap(
+        string $source,
+        string $path,
+        bool $folding = false,
+        ?string $customFunctionName = null,
+        bool $minifyWhitespace = false,
+    ): string {
         $parsed = DirectiveParser::parse($source);
         $functionName = $customFunctionName ?? (($folding ? '__' : '').self::functionName($path));
 
@@ -42,10 +47,21 @@ final readonly class BladeWrapper
         $compiledBody = $this->blade->compileString($bodySource);
         [$imports, $compiledBody] = self::extractUseStatements($compiledBody);
 
+        if ($minifyWhitespace) {
+            $compiledBody = BladeWhitespaceCompactor::compact($compiledBody);
+        }
+
         $usesThis = str_contains($source, '$this')
             || str_contains($source, '@entangle')
             || str_contains($source, '@script')
             || str_contains($source, '@assets');
+
+        $haystack = $source."\n".$compiledBody;
+        $globalsPhp = $this->compileSafeGlobals($source, $compiledBody);
+        $needsEnv = str_contains($compiledBody, '$__env') || str_contains($globalsPhp, '$__env');
+        $needsAttributes = str_contains($haystack, '$attributes');
+        $needsSlot = str_contains($haystack, '$slot');
+        $needsPropKeys = str_contains($globalsPhp, '$__propKeys');
 
         $out = "<?php\n";
 
@@ -67,11 +83,13 @@ final readonly class BladeWrapper
             $out .= "\$__perfFn = static function () use (\$__perfBlade, \$__data, \$__attributes, \$__slots): void {\n";
         }
 
-        $out .= "\$__env = \$__perfBlade->env();\n";
-        $out .= "if ((\$__data['attributes'] ?? null) instanceof \\Illuminate\\View\\ComponentAttributeBag) {\n";
-        $out .= "    \$__attributes = array_merge(\$__data['attributes']->getAttributes(), \$__attributes);\n";
-        $out .= "    unset(\$__data['attributes']);\n";
-        $out .= "}\n";
+        if ($needsEnv) {
+            $out .= "\$__env = \$__perfBlade->env();\n";
+        }
+
+        if ($needsAttributes || $parsed->props !== []) {
+            $out .= "if ((\$__data['attributes'] ?? null) instanceof \\Illuminate\\View\\ComponentAttributeBag) {\$__attributes = array_merge(\$__data['attributes']->getAttributes(), \$__attributes); unset(\$__data['attributes']);}\n";
+        }
 
         // Resolve @props: match both exact name and kebab-case attribute name, remove matched keys from $attributes.
         if ($parsed->props !== []) {
@@ -83,21 +101,35 @@ final readonly class BladeWrapper
             $out .= $this->compileAwarePhp($parsed->aware);
         }
 
-        $out .= "\$__slots['slot'] ??= new \\Illuminate\\View\\ComponentSlot('');\n";
-        $out .= "\$__propKeys = array_keys(\$__data);\n";
-        $out .= "extract(\$__slots, EXTR_SKIP);\n";
-        $out .= "extract(\$__data, EXTR_SKIP);\n";
-        $out .= "\$attributes = new \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag(\$__attributes);\n";
+        if ($needsSlot) {
+            $out .= "\$__slots['slot'] ??= new \\Illuminate\\View\\ComponentSlot('');\n";
+        }
+
+        if ($needsPropKeys) {
+            $out .= "\$__propKeys = array_keys(\$__data);\n";
+        }
+
+        $out .= "if (\$__slots !== []) { extract(\$__slots, EXTR_SKIP); }\n";
+        $out .= "if (\$__data !== []) { extract(\$__data, EXTR_SKIP); }\n";
+
+        if ($needsAttributes) {
+            $out .= "\$attributes = new \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag(\$__attributes);\n";
+        }
 
         // Default globals ONLY when the component did not receive a prop of the same name.
-        $out .= $this->compileSafeGlobals($source, $compiledBody);
+        $out .= $globalsPhp;
+        $out .= $needsPropKeys
+            ? "unset(\$__data, \$__attributes, \$__slots, \$__propKeys);\n"
+            : "unset(\$__data, \$__attributes, \$__slots);\n";
 
-        $out .= "unset(\$__data, \$__attributes, \$__slots, \$__propKeys);\n";
-        $out .= "ob_start();\n";
-        $out .= "?>\n";
-        $out .= $compiledBody;
-        $out .= "<?php\n";
-        $out .= "echo ltrim((string) ob_get_clean());\n";
+        $trimmedBody = self::stripLeadingNoopPhpAndWhitespace($compiledBody);
+        $needsRuntimeBuffer = $trimmedBody !== '' && str_starts_with($trimmedBody, '<?');
+
+        if ($needsRuntimeBuffer) {
+            $out .= "ob_start();\n?>".$trimmedBody."<?php\necho ltrim((string) ob_get_clean());\n";
+        } else {
+            $out .= '?>'.$trimmedBody."<?php\n";
+        }
 
         if ($usesThis) {
             $out .= "};\n";
@@ -119,49 +151,42 @@ final readonly class BladeWrapper
         foreach ($props as $name => $meta) {
             $kebab = Str::kebab($name);
             $varKey = var_export($name, true);
-            $kebabKey = var_export($kebab, true);
+            $default = $meta['hasDefault'] ? $meta['defaultPhp'] : 'null';
 
-            $lines[] = sprintf(
-                'if (! array_key_exists(%s, $__data) && array_key_exists(%s, $__attributes)) { $__data[%s] = $__attributes[%s]; }',
-                $varKey,
-                $varKey,
-                $varKey,
-                $varKey,
-            );
-
-            if ($kebab !== $name) {
+            if ($kebab === $name) {
                 $lines[] = sprintf(
-                    'if (! array_key_exists(%s, $__data) && array_key_exists(%s, $__attributes)) { $__data[%s] = $__attributes[%s]; }',
+                    'if (! array_key_exists(%1$s, $__data)) { $__data[%1$s] = array_key_exists(%1$s, $__attributes) ? $__attributes[%1$s] : %2$s; } unset($__attributes[%1$s]);',
                     $varKey,
-                    $kebabKey,
-                    $varKey,
-                    $kebabKey,
-                );
-            }
-
-            if ($meta['hasDefault']) {
-                $lines[] = sprintf(
-                    'if (! array_key_exists(%s, $__data)) { $__data[%s] = %s; }',
-                    $varKey,
-                    $varKey,
-                    $meta['defaultPhp'],
+                    $default,
                 );
             } else {
+                $kebabKey = var_export($kebab, true);
                 $lines[] = sprintf(
-                    'if (! array_key_exists(%s, $__data)) { $__data[%s] = null; }',
+                    'if (! array_key_exists(%1$s, $__data)) { $__data[%1$s] = array_key_exists(%1$s, $__attributes) ? $__attributes[%1$s] : (array_key_exists(%2$s, $__attributes) ? $__attributes[%2$s] : %3$s); } unset($__attributes[%1$s], $__attributes[%2$s]);',
                     $varKey,
-                    $varKey,
+                    $kebabKey,
+                    $default,
                 );
-            }
-
-            $lines[] = sprintf('unset($__attributes[%s]);', $varKey);
-
-            if ($kebab !== $name) {
-                $lines[] = sprintf('unset($__attributes[%s]);', $kebabKey);
             }
         }
 
         return implode("\n", $lines)."\n";
+    }
+
+    /**
+     * Strip leading whitespace and comment-only PHP tags (such as Blade's
+     * PATH markers or Blaze version comments) so static-starting templates
+     * emit direct HTML without runtime `ob_start()` / `ltrim()` overhead.
+     */
+    private static function stripLeadingNoopPhpAndWhitespace(string $compiled): string
+    {
+        $trimmed = ltrim($compiled);
+
+        while (preg_match('/^\A<\?php\s*(?:(?:\/\/[^\n]*|#[^\n]*|\/\*.*?\*\/)\s*)+\?>/s', $trimmed, $m) === 1) {
+            $trimmed = ltrim(substr($trimmed, strlen($m[0])));
+        }
+
+        return $trimmed;
     }
 
     /**

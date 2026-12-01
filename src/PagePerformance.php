@@ -65,5 +65,11 @@ final class PagePerformance
             $runtime = app(BladeRuntime::class);
             $runtime->flushState();
         }
+
+        if (app()->resolved(BladeCompiler::class)) {
+            /** @var BladeCompiler $compiler */
+            $compiler = app(BladeCompiler::class);
+            $compiler->resetCaches();
+        }
     }
 }

@@ -1,3 +1,33 @@
+pub fn contains_ascii_icase(haystack: &str, needle_lower: &str) -> bool {
+    let h = haystack.as_bytes();
+    let n = needle_lower.as_bytes();
+    if n.is_empty() {
+        return true;
+    }
+    if h.len() < n.len() {
+        return false;
+    }
+    let first = n[0];
+    let last_start = h.len() - n.len();
+    let mut i = 0;
+    while i <= last_start {
+        if h[i].to_ascii_lowercase() == first {
+            let mut matched = true;
+            for j in 1..n.len() {
+                if h[i + j].to_ascii_lowercase() != n[j] {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 pub fn find_line_containing(lines: &[&str], needle: &str) -> Option<usize> {
     lines.iter().position(|l| l.contains(needle)).map(|i| i + 1)
 }

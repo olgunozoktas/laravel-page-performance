@@ -198,9 +198,11 @@ final class PageMeasurer
         $this->records = [];
         $this->outbound->reset();
 
+        $cpuBefore = self::processCpuMs();
         $started = hrtime(true);
         $response = $this->send($request);
         $wallMs = (hrtime(true) - $started) / 1e6;
+        $cpuMs = max(0.0, self::processCpuMs() - $cpuBefore);
         $this->refuseOutbound();
 
         // One hop only — see the class docblock. A write is not followed: its
@@ -220,9 +222,11 @@ final class PageMeasurer
                 $profile->reset();
                 $bladeRuntime?->flushState();
                 $bladeProfiler->reset();
+                $cpuBefore = self::processCpuMs();
                 $started = hrtime(true);
                 $response = $this->send($request->withPath($next));
                 $wallMs = (hrtime(true) - $started) / 1e6;
+                $cpuMs = max(0.0, self::processCpuMs() - $cpuBefore);
                 $this->refuseOutbound();
             }
         }
@@ -252,7 +256,29 @@ final class PageMeasurer
             bladeProfile: $bladeProfiler->totalRenders() > 0 || $bladeProfiler->foldedCount() > 0
                 ? $bladeProfiler->toArray()
                 : [],
+            cpuMs: $cpuMs,
+            peakMemoryMb: memory_get_peak_usage(true) / 1_048_576,
         );
+    }
+
+    private static function processCpuMs(): float
+    {
+        if (! function_exists('getrusage')) {
+            return 0.0;
+        }
+
+        $ru = getrusage();
+
+        if (! is_array($ru)) {
+            return 0.0;
+        }
+
+        $uSec = is_int($ru['ru_utime.tv_sec'] ?? null) ? $ru['ru_utime.tv_sec'] : 0;
+        $uUsec = is_int($ru['ru_utime.tv_usec'] ?? null) ? $ru['ru_utime.tv_usec'] : 0;
+        $sSec = is_int($ru['ru_stime.tv_sec'] ?? null) ? $ru['ru_stime.tv_sec'] : 0;
+        $sUsec = is_int($ru['ru_stime.tv_usec'] ?? null) ? $ru['ru_stime.tv_usec'] : 0;
+
+        return ($uSec + $sSec) * 1_000.0 + ($uUsec + $sUsec) / 1_000.0;
     }
 
     /**
