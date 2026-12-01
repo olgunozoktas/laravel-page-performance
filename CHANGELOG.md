@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- **Zero-coupling compatibility bridge with `olgunozoktas/laravel-blade-optimizer` (`ExternalBladeBridge`):**
+  - You can now install [`olgunozoktas/laravel-blade-optimizer`](https://github.com/olgunozoktas/laravel-blade-optimizer) in `require` for a lean, zero-dev-bloat production Blade/HTML runtime while keeping `olgunozoktas/laravel-page-performance` in `require-dev` for profiling, 22-rule PHP/Rust static auditing, `perf:blade-plan`, and `/_perf/profiler`.
+  - When `olgunozoktas/laravel-blade-optimizer` is installed, `ExternalBladeBridge` automatically mirrors `PagePerformance::optimize()` rules and flags, skips duplicate Blade precompilation and directives, and forwards span events from `BladeOptimizer::tapSpans()` into `TraceRecorder` (`/_perf/profiler`) and `BladeProfiler` (`perf:pages --json`).
+  - Existing standalone installations without `laravel-blade-optimizer` continue working with zero breaking changes.
+
 ## 0.6.0
 
 - **Single-file OPcache Blade component bundle (`BladeBundleCompiler`, `php artisan perf:blade:warm`):** precompiles all eligible anonymous Blade components into one OPcache-preloadable PHP file (`bootstrap/cache/perf-blade-bundle.php`), deduplicates `use` imports, skips conflicting import aliases safely, auto-loads once at production boot, and supports `--clear`.

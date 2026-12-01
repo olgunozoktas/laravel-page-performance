@@ -45,12 +45,23 @@ benchmark written to make a point.
 
 From [Packagist](https://packagist.org/packages/olgunozoktas/laravel-page-performance):
 
+**Recommended two-package setup (clean production `require` vs dev/CI `require-dev`):**
+
+```bash
+composer require olgunozoktas/laravel-blade-optimizer        # lean production Blade/HTML runtime
+composer require --dev olgunozoktas/laravel-page-performance # dev & CI profiler, Rust auditor, flame chart
+```
+
+When both packages are installed, `laravel-page-performance` detects `olgunozoktas/laravel-blade-optimizer` automatically via `ExternalBladeBridge` — skipping duplicate Blade compilation, mirroring any legacy `PagePerformance::optimize()` config, and attaching `/_perf/profiler` and `perf:pages` span tracing transparently.
+
+**All-in-one single-package setup (still fully supported):**
+
 ```bash
 composer require olgunozoktas/laravel-page-performance
 php artisan vendor:publish --tag=page-performance-config
 ```
 
-Install it as a regular dependency when you enable the Blade component optimizer, `@perfSpeculationRules`, or `AddPerformanceHints` in production. The runtime optimizer registers zero profiling listeners in production, and `perf:pages` and `perf:requests` refuse to run in production. If you only want local profiling and static audits, `composer require --dev olgunozoktas/laravel-page-performance` continues to work.
+Install it as a regular dependency only if you enable the built-in Blade optimizer without `laravel-blade-optimizer`. The runtime optimizer registers zero profiling listeners in production, and `perf:pages` and `perf:requests` refuse to run in production.
 
 Livewire is **optional**. Without it you get every page-level metric, the Blade optimizer, HTML SEO/CWV checks, and `perf:audit`; with it you also get per-component Livewire render timing and snapshot payload bytes.
 
