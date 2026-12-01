@@ -125,6 +125,55 @@ return [
     'requests' => [],
 
     /*
+     * Request host for `perf:pages` (multi-tenant apps that resolve the tenant
+     * from the subdomain). `--host=` on the command line wins for one run.
+     */
+    'host' => env('PAGE_PERFORMANCE_HOST'),
+
+    /*
+     * Built-in Blade component optimizer (compiled functions, bounded request
+     * memoization, compile-time static folding with `@unblaze`).
+     *
+     * Runs in production with zero profiling overhead. Keeps Laravel's own
+     * compiled view cache untouched so `view()` and `@include()` never break,
+     * and coexists cleanly if `livewire/blaze` is installed for Flux UI.
+     */
+    'blade' => [
+        'enabled' => env('PAGE_PERFORMANCE_BLADE_ENABLED', true),
+        'auto_vendor_anonymous' => false,
+        'memo_limit' => 2_048,
+        'strict_fold' => false,
+        'paths' => [],
+    ],
+
+    /*
+     * Deterministic SEO, Core Web Vitals (LCP/INP/CLS), and DOM/Alpine HTML
+     * checks during `perf:pages`. Runs only on full HTML documents (`<html`).
+     */
+    'audit_html' => true,
+
+    /*
+     * Per-check overrides for the HTML auditor (`label => bool`).
+     * Example: `'missing-meta-description' => false` for an authenticated app.
+     */
+    'html_checks' => [],
+
+    /*
+     * Optional critical resources for the opt-in `AddPerformanceHints`
+     * middleware (emits HTTP `Link: <...>; rel=preload` headers for Early Hints).
+     *
+     * Example:
+     *   ['href' => '/fonts/inter.woff2', 'as' => 'font', 'type' => 'font/woff2', 'crossorigin' => true],
+     */
+    'preload' => [],
+
+    /*
+     * Optional path to the compiled Rust static auditor binary (`perf:audit`).
+     * When null or absent, `perf:audit` uses the built-in pure PHP scanner.
+     */
+    'rust_auditor_bin' => env('PAGE_PERFORMANCE_RUST_BIN'),
+
+    /*
      * A class that implements Olgun\PagePerformance\RequestFixture, or null.
      * Its setUp() makes the rows the requests need (a user, an API key) in a
      * transaction that is rolled back, and returns the values that a request

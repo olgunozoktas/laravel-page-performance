@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance;
 
+use Olgun\PagePerformance\Audit\HtmlAuditResult;
+
 /**
  * One request, measured. The unit `PageMeasurer` takes the median of.
  */
@@ -11,6 +13,7 @@ final readonly class RequestMeasurement
 {
     /**
      * @param  list<ComponentTiming>  $components
+     * @param  array<string, mixed>  $bladeProfile
      */
     public function __construct(
         public int $status,
@@ -31,6 +34,8 @@ final readonly class RequestMeasurement
          * @var array<string, float>
          */
         public array $childMs = [],
+        public ?HtmlAuditResult $htmlAudit = null,
+        public array $bladeProfile = [],
     ) {}
 
     /**
@@ -153,6 +158,8 @@ final readonly class RequestMeasurement
 
     public function diagnosis(?int $queryBudget, bool $budgetsApply = true, ?float $runMedianMs = null): PageDiagnosis
     {
+        $audit = $this->htmlAudit ?? HtmlAuditResult::empty();
+
         return new PageDiagnosis(
             wallMs: $this->wallMs,
             dbMs: $this->dbMs(),
@@ -175,6 +182,8 @@ final readonly class RequestMeasurement
             queryBudget: $queryBudget,
             budgetsApply: $budgetsApply,
             runMedianMs: $runMedianMs,
+            htmlDefectLabels: $audit->defectLabels(),
+            htmlCharacteristicLabels: $audit->characteristicLabels(),
         );
     }
 }

@@ -1,6 +1,13 @@
 # Laravel Page Performance
 
-**Measure what every page actually costs, and say what to fix.**
+**Measure what every page costs, fix the bottlenecks, and compile anonymous Blade components in one package.**
+
+`olgunozoktas/laravel-page-performance` combines four layers in one zero-dependency Laravel package:
+
+1. **Page and request profiler (`perf:pages`, `perf:requests`):** warms the process, measures N in-process requests, and diagnoses queries, N+1 loops, Livewire snapshots, outbound HTTP calls, cache blockers, SEO defects, and Core Web Vitals HTML issues — ending in a file and a line.
+2. **Built-in Blade component optimizer (`PagePerformance::optimize()`, `@perf`, `@blaze`, `@unblaze`):** compiles anonymous `<x-...>` components into OPcache PHP functions, adds bounded request memoization, and folds static markup at compile time with zero production profiling overhead.
+3. **Instant-page helpers (`@perfSpeculationRules`, `AddPerformanceHints`):** adds safe Speculation Rules prefetching, HTTP `Link` preload Early Hints, and guard-railed public `Cache-Control`.
+4. **Static Blade, Livewire, Alpine, and CWV auditor (`perf:audit`):** scans PHP and Blade files for 16 performance anti-patterns in pure PHP, with optional multi-core Rust acceleration (`rust/perf-audit/`).
 
 `php artisan perf:pages` walks every GET route whose parameters are known, warms the process,
 measures N in-process requests, and prints a table ordered worst-first where
@@ -39,15 +46,117 @@ benchmark written to make a point.
 From [Packagist](https://packagist.org/packages/olgunozoktas/laravel-page-performance):
 
 ```bash
-composer require --dev olgunozoktas/laravel-page-performance
+composer require olgunozoktas/laravel-page-performance
 php artisan vendor:publish --tag=page-performance-config
 ```
 
-It is a development tool: install it with `--dev`. `perf:pages` refuses to run
-in production.
+Install it as a regular dependency when you enable the Blade component optimizer, `@perfSpeculationRules`, or `AddPerformanceHints` in production. The runtime optimizer registers zero profiling listeners in production, and `perf:pages` and `perf:requests` refuse to run in production. If you only want local profiling and static audits, `composer require --dev olgunozoktas/laravel-page-performance` continues to work.
 
-Livewire is **optional**. Without it you get every page-level number; with it you
-also get per-component render timing and snapshot payload bytes.
+Livewire is **optional**. Without it you get every page-level metric, the Blade optimizer, HTML SEO/CWV checks, and `perf:audit`; with it you also get per-component Livewire render timing and snapshot payload bytes.
+
+## Built-in Blade component optimizer
+
+Anonymous Blade components (`<x-button>`, `<x-badge>`, `<x-card>`) normally render through Laravel's view factory, file lookup, and event dispatch on every call. In a table or feed with hundreds of rows, that overhead dominates PHP render time.
+
+Register component directories in `AppServiceProvider::boot()` (or in `config/page-performance.php` under `blade.paths`):
+
+```php
+use Olgun\PagePerformance\PagePerformance;
+
+PagePerformance::optimize()
+    ->in(resource_path('views/components'))
+    ->in(resource_path('views/components/icons'), memo: true)
+    ->in(resource_path('views/components/static'), fold: true)
+    ->includeVendorAnonymous();
+```
+
+Or annotate individual anonymous Blade templates with `@perf(...)` (or `@blaze(...)` for full directive compatibility):
+
+```blade
+@perf(memo: true)
+@props(['label', 'variant' => 'default'])
+
+<span {{ $attributes->class(['badge', "badge-{$variant}"]) }}>{{ $label }}</span>
+```
+
+Use `@unblaze(scope: [...])` to keep a dynamic island inside a compile-time folded component:
+
+```blade
+@perf(fold: true)
+@props(['title'])
+
+<article class="card">
+    <h2>{{ $title }}</h2>
+    @unblaze(scope: ['title' => $title])
+        <span>Viewed at {{ now()->toTimeString() }} for {{ $scope['title'] }}</span>
+    @endunblaze
+</article>
+```
+
+### Three optimization tiers (measured 2026-12-01, PHP 8.4, `opcache.enable_cli=1`)
+
+Measured across 5,000 renders of an anonymous badge component with exact byte-for-byte HTML parity (`215,000` bytes across all four modes):
+
+| Strategy | 5,000 renders | Speedup | When to use |
+|---|---:|---:|---|
+| Standard Laravel Blade | `140.70 ms` | baseline | Class-based components, `$component` readers, dynamic `<x-dynamic-component>` |
+| Compiled PHP function (`compile: true`, default) | `7.87 ms` | **17.9x (-94.4%)** | Any anonymous component with props, `@aware`, attributes, or slots |
+| Bounded request memo (`memo: true`) | `2.52 ms` | **55.8x (-98.2%)** | Repeated icons, badges, and status pills (self-closing or static slots; capped at `blade.memo_limit`, default `2048`) |
+| Compile-time static folding (`fold: true`) | `0.29 ms` | **485x (-99.8%)** | Pure static wrappers and literal-prop UI primitives (with `@unblaze` for dynamic islands) |
+
+### Six edge cases prevented by design
+
+1. **No `$app` prop shadowing:** `@props(['app'])` extracts user props before setting fallback `$app`, `$errors`, and `$__livewire` defaults.
+2. **Comment-safe `@aware` and `@props`:** Blade comments, `@verbatim`, `@php`, and `<?php` blocks are stripped before directive parsing, so mentioning `@aware` in a comment never breaks compilation.
+3. **Automatic fold safety guard:** `FoldSafetyChecker` refuses to fold components referencing `auth()`, `session()`, `request()`, `@csrf`, `$errors`, `old()`, `now()`, `today()`, `rand()`, `Str::uuid()`, `route()`, `url()`, `__()`, `DB::`, `@once`/`@push`, or Livewire tags (falls back to compiled function, or throws `UnsafeFoldException` when `blade.strict_fold` is `true`).
+4. **Isolated compiled cache:** compiled component functions write to `storage/framework/views/perf-blade/` and never touch Laravel's standard compiled view files, so direct `view('components.foo')` and `@include()` keep working.
+5. **Bounded memoization with static slots:** memoizes both self-closing and static-slot components while capping the in-memory cache (`blade.memo_limit = 2048`) and flushing state cleanly on Laravel Octane requests.
+6. **Zero global `View::composer('*')`:** resolves `@aware` via a lightweight runtime stack with fallback to Blade's `$__env`, and delegates cleanly when `livewire/blaze` is also installed (for example, with Flux UI).
+
+## Instant-page helpers
+
+### Speculation Rules (`@perfSpeculationRules`)
+
+Place `@perfSpeculationRules` in your layout `<head>` or before `</body>` to enable conservative same-origin browser prefetching on public multi-page links:
+
+```blade
+@perfSpeculationRules
+```
+
+It automatically excludes `/logout`, `/logout/*`, `/admin`, `/admin/*`, `/livewire-*`, Livewire SPA links (`[wire\:navigate]`), `[data-no-speculate]`, and `[rel~=nofollow]`, so it never triggers duplicate fetches with `wire:navigate` or mutating endpoints.
+
+### Opt-in `AddPerformanceHints` middleware
+
+Register `Olgun\PagePerformance\Http\Middleware\AddPerformanceHints` on public routes to emit HTTP `Link: <...>; rel=preload` headers (usable by CDN/server 103 Early Hints) configured under `page-performance.preload`:
+
+```php
+// config/page-performance.php
+'preload' => [
+    ['href' => '/fonts/inter.woff2', 'as' => 'font', 'type' => 'font/woff2', 'crossorigin' => true],
+],
+```
+
+Use `AddPerformanceHints::class.':public,60'` to attach `Cache-Control: public, max-age=60, s-maxage=60, stale-while-revalidate=600`. The middleware refuses to mark a response public whenever the response sets a session cookie, contains a CSRF token (`_token` / `csrf-token`), or mounts a Livewire snapshot (`wire:snapshot`).
+
+## Static code auditor (`perf:audit`)
+
+Scan Blade views and PHP classes for 16 deterministic Blade, Livewire, Alpine, and Core Web Vitals anti-patterns before opening a browser:
+
+```bash
+php artisan perf:audit                     # scan app/ and resources/views/
+php artisan perf:audit resources/views     # scan a specific path
+php artisan perf:audit --category=livewire # filter: blade | livewire | alpine | cwv
+php artisan perf:audit --json              # machine-readable output
+php artisan perf:audit --engine=php        # force pure PHP scanner (default: auto)
+```
+
+`perf:audit` runs in pure PHP with zero extra packages. For very large repositories, you can optionally compile the bundled zero-dependency multi-core Rust scanner:
+
+```bash
+bash vendor/olgunozoktas/laravel-page-performance/bin/build-rust.sh
+```
+
+When the binary is present (or configured via `PAGE_PERFORMANCE_RUST_BIN`), `perf:audit` uses it automatically and falls back transparently to pure PHP if absent. Measured on a 3,175-file Laravel + Livewire application (2026-12-01): pure PHP scanned all 3,175 files in `872.85 ms`, and the optional Rust CLI scanned the same tree in `42.11 ms` (**20.7x faster**).
 
 ## What it measures
 
@@ -80,6 +189,9 @@ Every label has a stated rule, so it can be argued with.
 | `uncacheable` | `no-store` on a page that mounts a component — and it says whether a per-session token makes the page uncacheable **anyway** |
 | `query-heavy` | over the page's query budget |
 | `unbudgeted` | no budget and no stated reason for not having one |
+| `missing-html-lang` · `missing-title` · `missing-meta-description` · `missing-h1` · `multiple-h1` · `image-missing-alt` | SEO defects detected on full HTML documents (`<html`) |
+| `render-blocking-script` · `font-preload-no-crossorigin` · `image-missing-dimensions` · `lcp-lazy-conflict` · `excess-high-priority` · `duplicate-alpine` | Core Web Vitals (LCP, CLS, INP) and asset defects detected on full HTML documents |
+| `missing-canonical` · `large-dom` · `alpine-data-heavy` | HTML characteristics (reported in Characteristics, never in Defects) |
 | `ok` | none of the above — **printed with its numbers**, because a healthy row and an unmeasured row must not look the same |
 
 ## Defects and characteristics are separate, and only one of them should reach zero
@@ -274,8 +386,11 @@ php artisan perf:pages --only=board        # substring filter on the route name
 php artisan perf:pages --repeat=9          # more iterations
 php artisan perf:pages --shuffle           # if the ranking changes, it is noise
 php artisan perf:pages --as=me@example.com # measure authenticated pages
+php artisan perf:pages --host=acme.app.test # measure subdomain-routed tenant pages
+php artisan perf:pages --no-html-audit     # skip SEO and Core Web Vitals HTML checks
 php artisan perf:pages --param=posts.show:post=hello-world  # a value for a route parameter
-php artisan perf:pages --json
+php artisan perf:pages --json              # includes queries, Livewire, Blade optimizer, and HTML audit
+php artisan perf:audit                     # static Blade, Livewire, Alpine, and CWV code audit
 ```
 
 `--param` is repeatable, in the form `route.name:parameter=value`, and wins

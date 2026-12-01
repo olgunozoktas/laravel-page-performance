@@ -40,11 +40,13 @@ final class MeasurePages extends Command
 
     protected $signature = 'perf:pages
         {--as= : Sign in as this local user (id or email) so authenticated pages are measured}
+        {--host= : Request host (for multi-tenant apps that resolve the tenant from the domain)}
         {--repeat=5 : Timed iterations per page; the first is always discarded}
         {--only= : Substring filter on the route name}
         {--param=* : A value for a route parameter, as route.name:parameter=value (repeatable; wins over page-performance.parameters)}
         {--shuffle : Randomise page order, so an ordering effect becomes visible}
         {--timeout=15 : Seconds one page may take before it is called a loop; 0 switches the watchdog off}
+        {--no-html-audit : Skip SEO, Core Web Vitals, and DOM HTML checks}
         {--open= : Open finding N in the configured editor (for terminals with no clickable links)}
         {--json : Machine-readable report}';
 
@@ -79,11 +81,22 @@ final class MeasurePages extends Command
         // Before the first page: the load that the measurement itself makes must not count.
         $load = app(LoadState::class)->measured();
 
+        $hostOption = $this->option('host');
+        $configuredHost = config('page-performance.host');
+        $host = is_string($hostOption) && $hostOption !== ''
+            ? $hostOption
+            : (is_string($configuredHost) && $configuredHost !== '' ? $configuredHost : null);
+
+        $auditHtml = $this->option('no-html-audit') !== true
+            && config()->boolean('page-performance.audit_html', true);
+
         $measurer = new PageMeasurer(
             warmup: config()->integer('page-performance.warmup', 1),
             iterations: max(1, (int) $this->option('repeat')),
             actingAs: $this->actor(),
             watchdog: new Watchdog((int) $this->option('timeout')),
+            host: $host,
+            auditHtml: $auditHtml,
         );
 
         $results = [];
@@ -101,6 +114,7 @@ final class MeasurePages extends Command
             is_string($only) ? $only : '',
             watchdogSeconds: (int) $this->option('timeout'),
             loadState: $load,
+            host: $host,
         );
 
         if ($this->option('json') === true) {
