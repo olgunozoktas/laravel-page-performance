@@ -1,5 +1,7 @@
 # Keep development-only files out of `composer require` installs.
 /tests           export-ignore
+/rust            export-ignore
+/bin             export-ignore
 /phpunit.xml     export-ignore
 /phpstan.neon    export-ignore
 /pint.json       export-ignore

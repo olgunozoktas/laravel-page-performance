@@ -1,10 +1,15 @@
 {
     "name": "olgunozoktas/laravel-page-performance",
-    "description": "Measure what every Laravel page actually costs, and say what to fix. Warms the process, reports the MEDIAN of N in-process requests, and gives each page a diagnosis — repeated queries with the file:line that ran them, database share, response bytes, and per-component Livewire timing and snapshot payload when Livewire is installed. Milliseconds are reported; only the deterministic counters gate.",
+    "description": "All-in-one Laravel and Livewire performance engine: compiled/memoized/folded Blade anonymous components (with @blaze/@perf/@unblaze parity and bug fixes), deterministic page/request bottleneck profiling (queries, N+1, Livewire snapshots, SEO and Core Web Vitals HTML audits), instant-page Speculation Rules/Early Hints helpers, and a static Blade/Livewire/Alpine code auditor.",
     "keywords": [
         "laravel",
         "livewire",
+        "blade",
+        "blade-compiler",
         "performance",
+        "seo",
+        "core-web-vitals",
+        "instant-pages",
         "latency",
         "n-plus-one",
         "profiling",

@@ -138,6 +138,10 @@ final readonly class PageDiagnosis
          * anything, and a label that compares a number to itself always fires.
          */
         public ?float $runMedianMs = null,
+        /** @var list<string> */
+        public array $htmlDefectLabels = [],
+        /** @var list<string> */
+        public array $htmlCharacteristicLabels = [],
     ) {}
 
     /**
@@ -197,6 +201,18 @@ final readonly class PageDiagnosis
             $labels[] = 'unbudgeted';
         }
 
+        foreach ($this->htmlDefectLabels as $htmlLabel) {
+            if (! in_array($htmlLabel, $labels, true)) {
+                $labels[] = $htmlLabel;
+            }
+        }
+
+        foreach ($this->htmlCharacteristicLabels as $htmlChar) {
+            if (! in_array($htmlChar, $labels, true)) {
+                $labels[] = $htmlChar;
+            }
+        }
+
         return $labels === [] ? ['ok'] : $labels;
     }
 
@@ -223,6 +239,18 @@ final readonly class PageDiagnosis
         'snapshot-heavy',
         'child-heavy',
         'unbudgeted',
+        'missing-html-lang',
+        'missing-title',
+        'missing-meta-description',
+        'missing-h1',
+        'multiple-h1',
+        'render-blocking-script',
+        'font-preload-no-crossorigin',
+        'image-missing-alt',
+        'image-missing-dimensions',
+        'lcp-lazy-conflict',
+        'excess-high-priority',
+        'duplicate-alpine',
     ];
 
     /**
