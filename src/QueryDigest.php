@@ -64,10 +64,22 @@ final readonly class QueryDigest
      */
     public static function of(array $queries): self
     {
-        return new self(array_map(
-            static fn (array $query): array => [...$query, 'bindings' => self::fingerprint($query['bindings'])],
-            $queries,
-        ));
+        $normalizedCache = [];
+        $prepared = [];
+
+        foreach ($queries as $query) {
+            $rawSql = $query['sql'];
+            $shape = $normalizedCache[$rawSql] ??= self::normalize($rawSql);
+
+            $prepared[] = [
+                'sql' => $shape,
+                'bindings' => self::fingerprint($query['bindings']),
+                'ms' => $query['ms'],
+                'location' => $query['location'],
+            ];
+        }
+
+        return new self($prepared);
     }
 
     /**
@@ -109,7 +121,13 @@ final readonly class QueryDigest
      */
     public static function normalize(string $sql): string
     {
-        $shape = (string) preg_replace('/\bin\s*\(\s*\?(?:\s*,\s*\?)+\s*\)/i', 'in (?)', $sql);
+        $shape = (str_contains($sql, ',') && stripos($sql, 'in') !== false)
+            ? (string) preg_replace('/\bin\s*\(\s*\?(?:\s*,\s*\?)+\s*\)/i', 'in (?)', $sql)
+            : $sql;
+
+        if (! str_contains($shape, '  ') && ! str_contains($shape, "\n") && ! str_contains($shape, "\t") && ! str_contains($shape, "\r")) {
+            return trim($shape);
+        }
 
         return trim((string) preg_replace('/\s+/', ' ', $shape));
     }
@@ -121,7 +139,13 @@ final readonly class QueryDigest
 
     public function totalMs(): float
     {
-        return array_sum(array_column($this->queries, 'ms'));
+        $sum = 0.0;
+
+        foreach ($this->queries as $query) {
+            $sum += $query['ms'];
+        }
+
+        return $sum;
     }
 
     /**
@@ -134,13 +158,20 @@ final readonly class QueryDigest
         $groups = [];
 
         foreach ($this->queries as $query) {
-            $key = self::normalize($query['sql']).'|'.$query['bindings'];
+            $sql = $query['sql'];
+            $key = $sql.'|'.$query['bindings'];
 
-            $groups[$key] ??= ['sql' => self::normalize($query['sql']), 'runs' => 0, 'location' => $query['location']];
+            $groups[$key] ??= ['sql' => $sql, 'runs' => 0, 'location' => $query['location']];
             $groups[$key]['runs']++;
         }
 
-        $repeated = array_values(array_filter($groups, static fn (array $group): bool => $group['runs'] > 1));
+        $repeated = [];
+
+        foreach ($groups as $group) {
+            if ($group['runs'] > 1) {
+                $repeated[] = $group;
+            }
+        }
 
         usort($repeated, static fn (array $a, array $b): int => $b['runs'] <=> $a['runs']);
 
@@ -156,7 +187,7 @@ final readonly class QueryDigest
      */
     public function avoidableExecutions(): int
     {
-        return array_sum(array_map(static fn (array $group): int => $group['runs'] - 1, $this->repeated()));
+        return self::sumAvoidable($this->repeated());
     }
 
     /**
@@ -169,7 +200,7 @@ final readonly class QueryDigest
         $groups = [];
 
         foreach ($this->queries as $query) {
-            $shape = self::normalize($query['sql']);
+            $shape = $query['sql'];
 
             $groups[$shape] ??= ['sql' => $shape, 'runs' => 0, 'bindings' => [], 'location' => $query['location']];
             $groups[$shape]['runs']++;
@@ -200,7 +231,7 @@ final readonly class QueryDigest
 
         foreach ($this->queries as $query) {
             if ($slowest === null || $query['ms'] > $slowest['ms']) {
-                $slowest = ['sql' => self::normalize($query['sql']), 'ms' => $query['ms'], 'location' => $query['location']];
+                $slowest = ['sql' => $query['sql'], 'ms' => $query['ms'], 'location' => $query['location']];
             }
         }
 
@@ -212,13 +243,29 @@ final readonly class QueryDigest
      */
     public function toArray(): array
     {
+        $repeated = $this->repeated();
+
         return [
             'queries' => $this->count(),
             'total_ms' => round($this->totalMs(), 2),
-            'avoidable' => $this->avoidableExecutions(),
-            'repeated' => $this->repeated(),
+            'avoidable' => self::sumAvoidable($repeated),
+            'repeated' => $repeated,
             'n_plus_one' => $this->nPlusOne(),
             'slowest' => $this->slowest(),
         ];
+    }
+
+    /**
+     * @param  list<array{sql: string, runs: int, location: string|null}>  $repeated
+     */
+    private static function sumAvoidable(array $repeated): int
+    {
+        $avoidable = 0;
+
+        foreach ($repeated as $group) {
+            $avoidable += $group['runs'] - 1;
+        }
+
+        return $avoidable;
     }
 }

@@ -45,12 +45,23 @@ benchmark written to make a point.
 
 From [Packagist](https://packagist.org/packages/olgunozoktas/laravel-page-performance):
 
+**Recommended two-package setup (clean production `require` vs dev/CI `require-dev`):**
+
+```bash
+composer require olgunozoktas/laravel-blade-optimizer        # lean production Blade/HTML runtime
+composer require --dev olgunozoktas/laravel-page-performance # dev & CI profiler, Rust auditor, flame chart
+```
+
+When both packages are installed, `laravel-page-performance` detects `olgunozoktas/laravel-blade-optimizer` automatically via `ExternalBladeBridge` — skipping duplicate Blade compilation, mirroring any legacy `PagePerformance::optimize()` config, and attaching `/_perf/profiler` and `perf:pages` span tracing transparently.
+
+**All-in-one single-package setup (still fully supported):**
+
 ```bash
 composer require olgunozoktas/laravel-page-performance
 php artisan vendor:publish --tag=page-performance-config
 ```
 
-Install it as a regular dependency when you enable the Blade component optimizer, `@perfSpeculationRules`, or `AddPerformanceHints` in production. The runtime optimizer registers zero profiling listeners in production, and `perf:pages` and `perf:requests` refuse to run in production. If you only want local profiling and static audits, `composer require --dev olgunozoktas/laravel-page-performance` continues to work.
+Install it as a regular dependency only if you enable the built-in Blade optimizer without `laravel-blade-optimizer`. The runtime optimizer registers zero profiling listeners in production, and `perf:pages` and `perf:requests` refuse to run in production.
 
 Livewire is **optional**. Without it you get every page-level metric, the Blade optimizer, HTML SEO/CWV checks, and `perf:audit`; with it you also get per-component Livewire render timing and snapshot payload bytes.
 
@@ -115,6 +126,23 @@ Measured across a **3,178-file / 628-component** Laravel + Livewire codebase (`2
 | **Cold worker component loading** (`628` real components) | `628` `perf-blade/*.php` files & stat calls | **`1` OPcache bundle** (`5.09 MB`, `php -l` clean) | **`-99.8%`** files | `perf:blade:warm` precompiles into `bootstrap/cache/perf-blade-bundle.php` |
 | **Compile-time HTML whitespace** (`50`-card grid) | `22,200 B` | **`16,050 B`** | **`-27.7%`** (`0 ms` runtime) | `BladeWhitespaceCompactor` (`minifyWhitespace(true)`) |
 | **Inline SVG icon payload** (`48` repeated icons) | `15,840 B` | **`11,030 B`** | **`-30.4%`** (`-4,810 B`) | `SvgSpriteDeduplicator` / `DeduplicateSvgIcons` middleware (`60 B` hidden sprite) |
+
+#### Engine & Sweep Hot-Path Speedups (`v0.6.0` → `v0.7.0`)
+
+Measured on the same machine (`PHP 8.4`, Apple Silicon, median of 5–7 runs after warmup, 100% output & finding parity):
+
+| Hot Path | `v0.6.0` | `v0.7.0` | Speedup | Optimization |
+|---|---:|---:|---:|---|
+| **`QueryDigest::of()->toArray()`** (150 queries × 30) | `79.94 ms` | **`1.92 ms`** | **41.6x** (`-97.6%`) | Normalize once per unique SQL string + single `repeated()` pass |
+| **Compile-time `BladeFolder`** (150 folded calls) | `43.10 ms` | **`1.76 ms`** | **24.5x** (`-95.9%`) | Skip `BladeWrapper::wrap()` once function exists + cache safety & safe-prop checks |
+| **`TraceRecorder` flame chart** (2,000 nested spans + 100 SQL) | `17.50 ms` | **`2.30 ms`** | **7.6x** (`-86.9%`) | O(1) incremental parent `child_ms` accounting inside `stopSpan()` |
+| **`BladeAttributeBag::merge()`** (10,000 merges) | `27.38 ms` | **`6.12 ms`** | **4.5x** (`-77.6%`) | Empty-bag fast path + single-pass merge without intermediate arrays |
+| **`SvgSpriteDeduplicator`** (200 repeated SVGs, 92 KB HTML) | `3.31 ms` | **`0.79 ms`** | **4.2x** (`-76.1%`) | Single-pass `O(N)` chunk assembly (replaces `O(N·M)` `substr` loop) |
+| **`HtmlAuditor::audit()`** (92 KB HTML × 10) | `25.40 ms` | **`6.37 ms`** | **4.0x** (`-74.9%`) | Fast `stripos()` `<head>` extraction and tag/attribute pre-guards |
+| **PHP `CodeAuditor::scan()`** (400-file app, 210 findings) | `37.43 ms` | **`10.65 ms`** | **3.5x** (`-71.5%`) | File-level token pre-guards + lazy `explode("\n")` + single-scan class skip |
+| **Rust `perf-audit` scan** (400-file app, incl. process spawn) | `18.11 ms` | **`5.49 ms`** | **3.3x** (`-69.7%`) | `d_type` walking, chunked work-stealing, zero-alloc slice checks, file pre-guards |
+| **PHP `BladePlanAnalyzer` / Rust `--plan`** (50 components) | `4.04` / `6.90 ms` | **`1.55`** / **`2.71 ms`** | **2.6x** / **2.5x** | `Cow<'_, str>` zero-allocation comment/PHP stripping + single-pass `classify_file()` |
+| **`perf:pages` multi-run sweeps** | audits all N+1 runs | **median-only audit** | **~80% less RAM** | Zero-backtrace warmup, cached gzip bytes, release duplicate non-median HTML |
 
 ### 4. Version-by-Version Capability Matrix
 
@@ -189,6 +217,19 @@ php artisan perf:blade-plan --include-vendor
 php artisan perf:blade-plan --engine=php    # force pure PHP (default: auto)
 php artisan perf:blade-plan --json
 ```
+
+### Strict HTML parity checker (`perf:blade-parity`)
+
+Before turning the compile tier on across an application, verify that rendered pages match standard Blade byte-for-byte:
+
+```bash
+php artisan perf:blade-parity / /dashboard /settings
+php artisan perf:blade-parity /dashboard --as=me@example.com --host=acme.app.test
+php artisan perf:blade-parity /dashboard --ignore-whitespace
+php artisan perf:blade-parity /dashboard --json
+```
+
+The command clears compiled views between passes, renders each URL with the optimizer OFF and ON, normalizes volatile per-request tokens (`_token`, `csrf-token`, `wire:snapshot`, `wire:id`, `nonce`), and prints the exact byte offset, line number, and excerpt of the first mismatch (exit `0` when all URLs match, `1` when any URL differs). Strict byte-for-byte comparison is the default; `--ignore-whitespace` collapses inter-tag whitespace. It refuses to run in production.
 
 ### Livewire snapshot property breakdown & CI regression gate (`perf:pages`)
 
@@ -535,8 +576,11 @@ php artisan perf:pages --host=acme.app.test # measure subdomain-routed tenant pa
 php artisan perf:pages --no-html-audit     # skip SEO and Core Web Vitals HTML checks
 php artisan perf:pages --param=posts.show:post=hello-world  # a value for a route parameter
 php artisan perf:pages --json              # includes queries, Livewire, Blade optimizer, and HTML audit
+php artisan perf:blade-parity / /dashboard # byte-for-byte HTML parity check (standard Blade vs optimizer)
 php artisan perf:audit                     # static Blade, Livewire, Alpine, and CWV code audit
 ```
+
+**Session guard for `--as=`:** `perf:pages` and `perf:blade-parity` write the session key using the configured session guard (`page-performance.guard`, default `'web'`, env `PAGE_PERFORMANCE_GUARD`) and call `Auth::forgetGuards()` while restoring the default guard between pages, so token-guard API routes (such as `auth:sanctum`) measured earlier in the same sweep never break later signed-in web pages. If your application uses a custom session guard (for example `'admin'`), set `'guard' => 'admin'` in `config/page-performance.php`.
 
 `--param` is repeatable, in the form `route.name:parameter=value`, and wins
 over the config for one run. To measure a page with a parameter on every run,

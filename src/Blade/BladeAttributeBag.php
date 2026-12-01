@@ -33,19 +33,48 @@ final class BladeAttributeBag extends ComponentAttributeBag
      */
     public function merge(array $attributeDefaults = [], $escape = true): static
     {
-        if ($escape) {
+        if ($this->attributes === []) {
+            if ($attributeDefaults === []) {
+                return new self([]);
+            }
+
             foreach ($attributeDefaults as $key => $value) {
-                if (! $value instanceof AppendableAttributeValue && $this->shouldEscapeAttributeValue($escape, $value)) {
-                    if (is_string($value) || is_int($value) || is_float($value) || $value instanceof \BackedEnum) {
-                        $attributeDefaults[$key] = e($value);
+                if ($value instanceof AppendableAttributeValue) {
+                    $attributeDefaults[$key] = $this->resolveAppendableAttributeDefault($attributeDefaults, $key, $escape);
+                } elseif ($escape) {
+                    if (is_string($value)) {
+                        $attributeDefaults[$key] = htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
+                    } elseif ($this->shouldEscapeAttributeValue($escape, $value)) {
+                        if (is_int($value) || is_float($value) || $value instanceof \BackedEnum) {
+                            $attributeDefaults[$key] = e($value);
+                        } elseif ($value instanceof \Stringable) {
+                            $attributeDefaults[$key] = e((string) $value);
+                        }
+                    }
+                }
+            }
+
+            return new self($attributeDefaults);
+        }
+
+        $result = $attributeDefaults;
+
+        foreach ($result as $key => $value) {
+            if ($value instanceof AppendableAttributeValue) {
+                $result[$key] = $this->resolveAppendableAttributeDefault($result, $key, $escape);
+            } elseif ($escape) {
+                if (is_string($value)) {
+                    $result[$key] = htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
+                } elseif ($this->shouldEscapeAttributeValue($escape, $value)) {
+                    if (is_int($value) || is_float($value) || $value instanceof \BackedEnum) {
+                        $result[$key] = e($value);
                     } elseif ($value instanceof \Stringable) {
-                        $attributeDefaults[$key] = e((string) $value);
+                        $result[$key] = e((string) $value);
                     }
                 }
             }
         }
 
-        $appendable = [];
         $nonAppendable = [];
 
         foreach ($this->attributes as $key => $value) {
@@ -53,20 +82,13 @@ final class BladeAttributeBag extends ComponentAttributeBag
                 || $key === 'style'
                 || (isset($attributeDefaults[$key]) && $attributeDefaults[$key] instanceof AppendableAttributeValue);
 
-            if ($isAppendable) {
-                $appendable[$key] = $value;
-            } else {
+            if (! $isAppendable) {
                 $nonAppendable[$key] = $value;
+
+                continue;
             }
-        }
 
-        $merged = [];
-
-        foreach ($appendable as $key => $value) {
-            $defaultsValue = isset($attributeDefaults[$key]) && $attributeDefaults[$key] instanceof AppendableAttributeValue
-                ? $this->resolveAppendableAttributeDefault($attributeDefaults, $key, $escape)
-                : ($attributeDefaults[$key] ?? '');
-
+            $defaultsValue = $result[$key] ?? '';
             $valueStr = is_scalar($value) || $value instanceof \Stringable ? (string) $value : '';
             $defaultsStr = is_scalar($defaultsValue) || $defaultsValue instanceof \Stringable ? (string) $defaultsValue : '';
 
@@ -81,25 +103,19 @@ final class BladeAttributeBag extends ComponentAttributeBag
             }
 
             if ($defaultsStr === '') {
-                $merged[$key] = $valueStr;
+                $result[$key] = $valueStr;
             } elseif ($valueStr === '' || $valueStr === $defaultsStr) {
-                $merged[$key] = $defaultsStr;
+                $result[$key] = $defaultsStr;
             } else {
-                $merged[$key] = $defaultsStr.' '.$valueStr;
+                $result[$key] = $defaultsStr.' '.$valueStr;
             }
         }
 
         foreach ($nonAppendable as $key => $value) {
-            $merged[$key] = $value;
+            $result[$key] = $value;
         }
 
-        foreach ($attributeDefaults as $key => $value) {
-            if ($value instanceof AppendableAttributeValue) {
-                $attributeDefaults[$key] = $this->resolveAppendableAttributeDefault($attributeDefaults, $key, $escape);
-            }
-        }
-
-        return new self(array_merge($attributeDefaults, $merged));
+        return new self($result);
     }
 
     /**
@@ -220,9 +236,7 @@ final class BladeAttributeBag extends ComponentAttributeBag
 
         foreach ($classList as $class => $constraint) {
             if (is_numeric($class)) {
-                if (is_string($constraint) && $constraint !== '') {
-                    $classes[] = $constraint;
-                }
+                $classes[] = is_scalar($constraint) || $constraint instanceof \Stringable ? (string) $constraint : '';
             } elseif ($constraint) {
                 $classes[] = (string) $class;
             }
@@ -240,9 +254,8 @@ final class BladeAttributeBag extends ComponentAttributeBag
 
         foreach ($styleList as $style => $constraint) {
             if (is_numeric($style)) {
-                if (is_string($constraint) && $constraint !== '') {
-                    $styles[] = rtrim($constraint, ';').';';
-                }
+                $str = is_scalar($constraint) || $constraint instanceof \Stringable ? (string) $constraint : '';
+                $styles[] = rtrim($str, ';').';';
             } elseif ($constraint) {
                 $styles[] = rtrim((string) $style, ';').';';
             }

@@ -7,6 +7,7 @@ namespace Olgun\PagePerformance;
 use Olgun\PagePerformance\Blade\BladeCompiler;
 use Olgun\PagePerformance\Blade\BladeConfig;
 use Olgun\PagePerformance\Blade\BladeRuntime;
+use Olgun\PagePerformance\Blade\ExternalBladeBridge;
 use Olgun\PagePerformance\Blade\FoldManifest;
 use Olgun\PagePerformance\Trace\TraceRecorder;
 
@@ -36,6 +37,8 @@ final class PagePerformance
 
     public static function enable(): void
     {
+        ExternalBladeBridge::enable();
+
         /** @var BladeCompiler $compiler */
         $compiler = app(BladeCompiler::class);
         $compiler->enable();
@@ -43,6 +46,8 @@ final class PagePerformance
 
     public static function disable(): void
     {
+        ExternalBladeBridge::disable();
+
         /** @var BladeCompiler $compiler */
         $compiler = app(BladeCompiler::class);
         $compiler->disable();
@@ -50,6 +55,10 @@ final class PagePerformance
 
     public static function isEnabled(): bool
     {
+        if (ExternalBladeBridge::isInstalled()) {
+            return ExternalBladeBridge::isEnabled();
+        }
+
         /** @var BladeCompiler $compiler */
         $compiler = app(BladeCompiler::class);
 
@@ -58,6 +67,8 @@ final class PagePerformance
 
     public static function strictFold(bool $strict = true): void
     {
+        ExternalBladeBridge::strictFold($strict);
+
         /** @var BladeCompiler $compiler */
         $compiler = app(BladeCompiler::class);
         $compiler->strictFold($strict);
@@ -65,16 +76,19 @@ final class PagePerformance
 
     public static function autoSafeFold(bool $enabled = true): void
     {
+        ExternalBladeBridge::autoSafeFold($enabled);
         self::optimize()->autoSafeFold($enabled);
     }
 
     public static function promoteStaticMemoToFold(bool $enabled = true): void
     {
+        ExternalBladeBridge::promoteStaticMemoToFold($enabled);
         self::optimize()->promoteStaticMemoToFold($enabled);
     }
 
     public static function persistentMemo(bool $enabled = true): void
     {
+        ExternalBladeBridge::persistentMemo($enabled);
         self::optimize()->persistentMemo($enabled);
     }
 
@@ -93,6 +107,8 @@ final class PagePerformance
 
     public static function flushState(): void
     {
+        ExternalBladeBridge::flushState();
+
         if (app()->resolved(BladeRuntime::class)) {
             /** @var BladeRuntime $runtime */
             $runtime = app(BladeRuntime::class);

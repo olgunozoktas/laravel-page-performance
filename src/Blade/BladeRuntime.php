@@ -318,6 +318,24 @@ final class BladeRuntime
         return $this->memoStore->get($key, $persistent);
     }
 
+    /**
+     * Single-lookup memo hit check that records profiler/trace hits only when an observer is attached.
+     */
+    public function memoFetch(string $key, string $name, ?string $file = null, bool $persistent = false): ?string
+    {
+        $hit = $this->memoStore->getOrNull($key, $persistent);
+
+        if ($hit === null) {
+            return null;
+        }
+
+        if ($this->profiler !== null || $this->traceRecorder !== null) {
+            $this->recordMemoHit($name, $file);
+        }
+
+        return $hit;
+    }
+
     public function memoPut(string $key, string $html, bool $persistent = false): void
     {
         $this->memoStore->put($key, $html, $persistent);

@@ -19,9 +19,11 @@ use Olgun\PagePerformance\Blade\BladeCompiler;
 use Olgun\PagePerformance\Blade\BladeConfig;
 use Olgun\PagePerformance\Blade\BladeRuntime;
 use Olgun\PagePerformance\Blade\ComponentResolver;
+use Olgun\PagePerformance\Blade\ExternalBladeBridge;
 use Olgun\PagePerformance\Blade\FoldManifest;
 use Olgun\PagePerformance\Blade\SpeculationRules;
 use Olgun\PagePerformance\Console\AuditPerformance;
+use Olgun\PagePerformance\Console\CheckBladeParity;
 use Olgun\PagePerformance\Console\MeasurePages;
 use Olgun\PagePerformance\Console\MeasureRequests;
 use Olgun\PagePerformance\Console\PlanBladeOptimization;
@@ -112,11 +114,23 @@ final class PagePerformanceServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        $externalRuntime = ExternalBladeBridge::isInstalled();
+
         $this->configureBladePaths();
-        $this->registerViewMacros();
-        $this->registerBladeDirectives();
-        $this->registerBladePrecompiler();
-        $this->registerFoldInvalidationWatcher();
+
+        if ($externalRuntime) {
+            $this->app->booted(function (): void {
+                /** @var BladeConfig $bladeConfig */
+                $bladeConfig = $this->app->make(BladeConfig::class);
+                ExternalBladeBridge::syncFromConfig($bladeConfig);
+            });
+        } else {
+            $this->registerViewMacros();
+            $this->registerBladeDirectives();
+            $this->registerBladePrecompiler();
+            $this->registerFoldInvalidationWatcher();
+        }
+
         $this->registerDebugTracer();
         $this->registerOctaneFlush();
 
@@ -124,16 +138,22 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             return;
         }
 
-        $this->commands([
+        $commands = [
             MeasurePages::class,
             MeasureRequests::class,
             AuditPerformance::class,
+            CheckBladeParity::class,
             PlanBladeOptimization::class,
-            WarmBladeCache::class,
             TraceListCommand::class,
             TraceShowCommand::class,
             TraceClearCommand::class,
-        ]);
+        ];
+
+        if (! $externalRuntime) {
+            $commands[] = WarmBladeCache::class;
+        }
+
+        $this->commands($commands);
 
         $this->publishes([
             __DIR__.'/../config/page-performance.php' => config_path('page-performance.php'),

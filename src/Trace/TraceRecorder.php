@@ -23,7 +23,7 @@ final class TraceRecorder
 
     private string $method = 'GET';
 
-    /** @var list<array{name: string, strategy: string, depth: int, start: float, children: int, file: ?string}> */
+    /** @var list<array{name: string, strategy: string, depth: int, start: float, children: int, child_ms: float, file: ?string}> */
     private array $stack = [];
 
     /** @var list<array{name: string, strategy: string, depth: int, start: float, end: float, duration: float, self_time: float, children: int, file: ?string}> */
@@ -69,6 +69,7 @@ final class TraceRecorder
             'depth' => count($this->stack),
             'start' => ($now - $this->traceOriginNs) / 1e6,
             'children' => 0,
+            'child_ms' => 0.0,
             'file' => $file,
         ];
     }
@@ -88,9 +89,12 @@ final class TraceRecorder
 
         $end = $this->traceOriginNs !== null ? ($now - $this->traceOriginNs) / 1e6 : $entry['start'];
         $duration = max(0.0, $end - $entry['start']);
+        $selfTime = max(0.0, $duration - $entry['child_ms']);
 
         if ($this->stack !== []) {
-            $this->stack[count($this->stack) - 1]['children']++;
+            $parentIdx = count($this->stack) - 1;
+            $this->stack[$parentIdx]['children']++;
+            $this->stack[$parentIdx]['child_ms'] += $duration;
         }
 
         $this->entries[] = [
@@ -100,7 +104,7 @@ final class TraceRecorder
             'start' => round($entry['start'], 4),
             'end' => round($end, 4),
             'duration' => round($duration, 4),
-            'self_time' => round($duration, 4),
+            'self_time' => round($selfTime, 4),
             'children' => $entry['children'],
             'file' => $entry['file'],
         ];
@@ -134,7 +138,6 @@ final class TraceRecorder
 
         $entries = $this->entries;
         usort($entries, static fn (array $a, array $b): int => $a['start'] <=> $b['start']);
-        $entries = $this->computeSelfTimes($entries);
 
         $components = $this->aggregateComponents($entries);
         $strategies = $this->countStrategies($entries);
@@ -182,50 +185,6 @@ final class TraceRecorder
         $this->sqlCount = 0;
         $this->sqlMs = 0.0;
         $this->sqlFingerprints = [];
-    }
-
-    /**
-     * @param  list<array{name: string, strategy: string, depth: int, start: float, end: float, duration: float, self_time: float, children: int, file: ?string}>  $entries
-     * @return list<array{name: string, strategy: string, depth: int, start: float, end: float, duration: float, self_time: float, children: int, file: ?string}>
-     */
-    private function computeSelfTimes(array $entries): array
-    {
-        if ($entries === []) {
-            return [];
-        }
-
-        /** @var array<int, list<int>> $directChildren */
-        $directChildren = array_fill(0, count($entries), []);
-        /** @var list<int> $activeStack */
-        $activeStack = [];
-
-        foreach ($entries as $idx => $entry) {
-            while ($activeStack !== [] && $entries[$activeStack[count($activeStack) - 1]]['end'] <= $entry['start']) {
-                array_pop($activeStack);
-            }
-
-            if ($activeStack !== []) {
-                $parentIdx = $activeStack[count($activeStack) - 1];
-
-                if ($entry['depth'] === $entries[$parentIdx]['depth'] + 1) {
-                    $directChildren[$parentIdx][] = $idx;
-                }
-            }
-
-            $activeStack[] = $idx;
-        }
-
-        foreach ($entries as $idx => $entry) {
-            $childSum = 0.0;
-
-            foreach ($directChildren[$idx] as $childIdx) {
-                $childSum += $entries[$childIdx]['duration'];
-            }
-
-            $entries[$idx]['self_time'] = round(max(0.0, $entry['duration'] - $childSum), 4);
-        }
-
-        return $entries;
     }
 
     /**

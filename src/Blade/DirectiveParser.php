@@ -64,8 +64,8 @@ final readonly class DirectiveParser
             $text = $segment['text'];
             $text = self::removeDirective($text, 'perf');
             $text = self::removeDirective($text, 'blaze');
-            $text = self::removeDirective($text, 'props');
-            $text = self::removeDirective($text, 'aware');
+            $text = self::removeDirective($text, 'props', consumeTrailingNewline: true);
+            $text = self::removeDirective($text, 'aware', consumeTrailingNewline: true);
             $result .= $text;
         }
 
@@ -102,7 +102,16 @@ final readonly class DirectiveParser
      */
     private static function splitProtectedSegments(string $source): array
     {
-        $pattern = '/(\{\{--.*?--\}\}|@verbatim\b.*?@endverbatim|@php\b(?:\s*\(.*?\))?.*?@endphp|<\?(?:php|=).*?\?>)/s';
+        if (
+            ! str_contains($source, '{{--')
+            && ! str_contains($source, '@verbatim')
+            && ! str_contains($source, '@php')
+            && ! str_contains($source, '<?')
+        ) {
+            return [['protected' => false, 'text' => $source]];
+        }
+
+        $pattern = '/(\{\{--.*?--\}\}|@verbatim\b.*?@endverbatim|@php(?!\s*\()\b.*?@endphp|<\?(?:php|=).*?\?>)/s';
         $parts = preg_split($pattern, $source, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
 
         if ($parts === false) {
@@ -139,7 +148,7 @@ final readonly class DirectiveParser
         return substr($clean, $openParen + 1, $closeParen - $openParen - 1);
     }
 
-    private static function removeDirective(string $text, string $name): string
+    private static function removeDirective(string $text, string $name, bool $consumeTrailingNewline = false): string
     {
         $offset = 0;
 
@@ -164,6 +173,15 @@ final readonly class DirectiveParser
                 $end = $close + 1;
             } else {
                 $end = $afterName;
+            }
+
+            // Standard Blade compiles @props/@aware to a PHP block, so PHP eats one immediate newline.
+            if ($consumeTrailingNewline && $end < strlen($text)) {
+                if ($text[$end] === "\r" && ($text[$end + 1] ?? '') === "\n") {
+                    $end += 2;
+                } elseif ($text[$end] === "\n") {
+                    $end++;
+                }
             }
 
             $text = substr($text, 0, $start).substr($text, $end);

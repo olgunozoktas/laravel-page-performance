@@ -71,7 +71,7 @@ final readonly class CodeAuditor
     public function scanSource(string $relativePath, string $source): array
     {
         $isBlade = str_ends_with($relativePath, '.blade.php');
-        $inPhpClass = str_contains($source, 'extends Component') || str_contains($source, 'new class extends Component');
+        $inPhpClass = str_contains($source, 'extends Component');
 
         // Fast O(1) skip for plain PHP classes (controllers, models, jobs, migrations).
         if (! $isBlade && ! $inPhpClass) {
@@ -81,7 +81,7 @@ final readonly class CodeAuditor
         $findings = [];
         $isComponentFile = $isBlade && (str_contains($relativePath, 'views/components/') || str_starts_with($relativePath, 'components/'));
         $isLivewire = $inPhpClass || str_contains($source, 'wire:');
-        $lines = explode("\n", $source);
+        $lines = null;
 
         // Whole-file checks for Blade components.
         if ($isBlade) {
@@ -94,6 +94,7 @@ final readonly class CodeAuditor
                     $reasons = FoldSafetyChecker::unsafeFoldReasons($source);
 
                     if ($reasons !== []) {
+                        $lines = explode("\n", $source);
                         $foldLine = self::findLine($lines, '/@(?:blaze|perf)\b/');
                         $findings[] = new AuditFinding(
                             file: $relativePath,
@@ -108,6 +109,7 @@ final readonly class CodeAuditor
                 }
 
                 if ($isComponentFile && array_key_exists('app', $parsed->props)) {
+                    $lines ??= explode("\n", $source);
                     $line = self::findLine($lines, '/@props\b/');
                     $findings[] = new AuditFinding(
                         file: $relativePath,
@@ -122,6 +124,7 @@ final readonly class CodeAuditor
             }
 
             if ($isComponentFile && str_contains($source, '@aware') && preg_match('/\/\/[^\n]*@aware\b|\/\*[^*]*@aware\b/', $source) === 1) {
+                $lines ??= explode("\n", $source);
                 $line = self::findLine($lines, '/@aware\b/');
                 $findings[] = new AuditFinding(
                     file: $relativePath,
@@ -135,205 +138,204 @@ final readonly class CodeAuditor
             }
         }
 
-        // Line-oriented checks with cheap str_contains() pre-guards before PCRE2 regexes.
-        $loopDepth = 0;
-        $inHead = false;
-        $hasHeadTag = $isBlade && stripos($source, '<head') !== false;
+        // File-level pre-guards skip the per-line loop completely when no trigger tokens exist.
+        $hasHeadTag = $isBlade && stripos($source, '<head') !== false && stripos($source, '<script') !== false;
+        $hasLoops = $isBlade && str_contains($source, '@for');
+        $hasWireLive = $isBlade && str_contains($source, 'wire:model.live');
+        $hasWirePoll = $isBlade && str_contains($source, 'wire:poll');
+        $hasAlpineBraces = $isBlade && str_contains($source, '{{');
+        $hasXFor = $isBlade && str_contains($source, 'x-for');
+        $hasImgPriority = $isBlade && stripos($source, 'fetchpriority') !== false && stripos($source, '<img') !== false;
+        $hasLinkPreload = $isBlade && stripos($source, 'preload') !== false && stripos($source, '<link') !== false;
+        $hasPublicProps = $inPhpClass && str_contains($source, 'public');
+        $hasComputed = $inPhpClass && str_contains($source, '#[Computed');
+        $hasModelImport = $hasPublicProps && str_contains($source, 'App\\Models\\');
 
-        foreach ($lines as $i => $line) {
-            $n = $i + 1;
+        $needsLineLoop = $hasHeadTag || $hasLoops || $hasWireLive || $hasWirePoll || $hasAlpineBraces
+            || $hasXFor || $hasImgPriority || $hasLinkPreload || $hasPublicProps || $hasComputed;
 
-            if ($hasHeadTag && str_contains($line, '<')) {
-                if (stripos($line, '<head') !== false) {
-                    $inHead = true;
+        if ($needsLineLoop) {
+            $lines ??= explode("\n", $source);
+            $loopDepth = 0;
+            $inHead = false;
+
+            foreach ($lines as $i => $line) {
+                $n = $i + 1;
+
+                if ($hasHeadTag && str_contains($line, '<')) {
+                    if (stripos($line, '<head') !== false) {
+                        $inHead = true;
+                    }
+                    if (stripos($line, '</head>') !== false) {
+                        $inHead = false;
+                    }
                 }
-                if (stripos($line, '</head>') !== false) {
-                    $inHead = false;
+
+                if ($hasLoops) {
+                    if (str_contains($line, '@for') && preg_match('/@(?:foreach|forelse|for)\s*\(/', $line) === 1) {
+                        $loopDepth++;
+
+                        if ($isLivewire && ! self::blockContains($lines, $i, 6, 'wire:key')) {
+                            $findings[] = new AuditFinding($relativePath, $n, 'lw-foreach-no-key', 'livewire', 'error', 'Loop in a Livewire view has no wire:key on its child element (causes morph bugs and wrong rows).', trim($line));
+                        }
+                    }
+
+                    if (str_contains($line, '@endfor') && preg_match('/@(?:endforeach|endforelse|endfor)\b/', $line) === 1) {
+                        $loopDepth = max(0, $loopDepth - 1);
+                    }
+
+                    if ($loopDepth > 0 && str_contains($line, '<x-') && preg_match('/<x-(?!slot\b)([a-zA-Z0-9_.\-:]+)/', $line, $tagMatch) === 1) {
+                        $findings[] = new AuditFinding($relativePath, $n, 'blade-component-in-loop', 'blade', 'info', sprintf('<x-%s> renders inside a loop — prime candidate for PagePerformance::optimize() compile, memo, or fold.', $tagMatch[1]), trim($line));
+                    }
                 }
-            }
 
-            // Track Blade loops for component-in-loop and missing wire:key checks.
-            if ($isBlade && str_contains($line, '@for') && preg_match('/@(?:foreach|forelse|for)\s*\(/', $line) === 1) {
-                $loopDepth++;
+                if ($hasPublicProps && str_contains($line, 'public') && preg_match('/^\s*public\s+(\??[\w\\\\|]+)?\s*\$(\w+)/', $line, $m) === 1) {
+                    $type = trim($m[1], '?');
+                    $short = $type === '' ? '' : substr((string) strrchr('\\'.$type, '\\'), 1);
+                    $above = ($i > 0 ? $lines[$i - 1] : '')."\n".($i > 1 ? $lines[$i - 2] : '');
+                    $locked = str_contains($above, '#[Locked]');
 
-                if ($isLivewire && ! self::blockContains($lines, $i, 6, 'wire:key')) {
+                    if (in_array($short, ['Model', 'Collection', 'EloquentCollection'], true)
+                        || ($hasModelImport && $short !== '' && preg_match('/use\s+App\\\\Models\\\\'.preg_quote($short, '/').'\b/', $source) === 1)) {
+                        $findings[] = new AuditFinding(
+                            file: $relativePath,
+                            line: $n,
+                            rule: 'lw-model-property',
+                            category: 'livewire',
+                            severity: 'warn',
+                            message: 'Public Eloquent model or collection property re-queries via the WRITE connection on hydrate. Prefer an ID + #[Computed].',
+                            snippet: trim($line),
+                        );
+                    }
+
+                    if (! $locked && stripos($type, 'array') !== false && preg_match('/\barray\b/i', $type) === 1) {
+                        $findings[] = new AuditFinding(
+                            file: $relativePath,
+                            line: $n,
+                            rule: 'lw-unbounded-array',
+                            category: 'livewire',
+                            severity: 'warn',
+                            message: 'Unlocked public array travels both ways in wire:snapshot on every interaction.',
+                            snippet: trim($line),
+                        );
+                    }
+                }
+
+                if ($hasComputed && str_contains($line, '#[Computed') && preg_match('/#\[Computed\s*\([^\]]*\bcache\s*:\s*true\b[^\]]*\)\]/', $line) === 1
+                    && ! str_contains($line, 'key:')) {
                     $findings[] = new AuditFinding(
                         file: $relativePath,
                         line: $n,
-                        rule: 'lw-foreach-no-key',
+                        rule: 'lw-cached-computed-no-key',
                         category: 'livewire',
                         severity: 'error',
-                        message: 'Loop in a Livewire view has no wire:key on its child element (causes morph bugs and wrong rows).',
+                        message: '#[Computed(cache: true)] without key: shares one cached value across all users and tenants.',
                         snippet: trim($line),
                     );
                 }
-            }
 
-            if ($isBlade && str_contains($line, '@endfor') && preg_match('/@(?:endforeach|endforelse|endfor)\b/', $line) === 1) {
-                $loopDepth = max(0, $loopDepth - 1);
-            }
+                if ($hasWireLive && str_contains($line, 'wire:model.live') && preg_match('/wire:model\.live(?!\.debounce)(?![\w.])/', $line) === 1) {
+                    $above = ($i > 0 ? $lines[$i - 1] : '')."\n".($i > 1 ? $lines[$i - 2] : '');
 
-            if ($isBlade && $loopDepth > 0 && str_contains($line, '<x-') && preg_match('/<x-(?!slot\b)([a-zA-Z0-9_.\-:]+)/', $line, $tagMatch) === 1) {
-                $findings[] = new AuditFinding(
-                    file: $relativePath,
-                    line: $n,
-                    rule: 'blade-component-in-loop',
-                    category: 'blade',
-                    severity: 'info',
-                    message: sprintf('<x-%s> renders inside a loop — prime candidate for PagePerformance::optimize() compile, memo, or fold.', $tagMatch[1]),
-                    snippet: trim($line),
-                );
-            }
+                    if (preg_match('/<(input|textarea)\b/i', $line."\n".$above) === 1) {
+                        $findings[] = new AuditFinding(
+                            file: $relativePath,
+                            line: $n,
+                            rule: 'lw-live-text-input',
+                            category: 'livewire',
+                            severity: 'warn',
+                            message: 'wire:model.live on a text input fires one request per keystroke. Use .blur, .change, or .live.debounce.300ms.',
+                            snippet: trim($line),
+                        );
+                    }
+                }
 
-            // Livewire PHP property and attribute rules.
-            if ($inPhpClass && str_contains($line, 'public') && preg_match('/^\s*public\s+(\??[\w\\\\|]+)?\s*\$(\w+)/', $line, $m) === 1) {
-                $type = trim($m[1], '?');
-                $short = $type === '' ? '' : substr((string) strrchr('\\'.$type, '\\'), 1);
-                $above = ($i > 0 ? $lines[$i - 1] : '')."\n".($i > 1 ? $lines[$i - 2] : '');
-                $locked = str_contains($above, '#[Locked]');
-
-                if (in_array($short, ['Model', 'Collection', 'EloquentCollection'], true)
-                    || ($short !== '' && preg_match('/use\s+App\\\\Models\\\\'.preg_quote($short, '/').'\b/', $source) === 1)) {
+                if ($hasWirePoll && str_contains($line, 'wire:poll') && preg_match('/wire:poll(?![.\w])/', $line) === 1) {
                     $findings[] = new AuditFinding(
                         file: $relativePath,
                         line: $n,
-                        rule: 'lw-model-property',
+                        rule: 'lw-poll-no-interval',
                         category: 'livewire',
                         severity: 'warn',
-                        message: 'Public Eloquent model or collection property re-queries via the WRITE connection on hydrate. Prefer an ID + #[Computed].',
+                        message: 'wire:poll without an interval polls every 2.5s continuously. Add an explicit interval (e.g. .30s) and .visible.',
                         snippet: trim($line),
                     );
                 }
 
-                if (! $locked && stripos($type, 'array') !== false && preg_match('/\barray\b/i', $type) === 1) {
+                if ($hasAlpineBraces && str_contains($line, '{{')
+                    && ! str_contains($line, '@js(') && ! str_contains($line, 'Js::from(')
+                    && preg_match('/\b(?:x-data|x-init|x-on:[a-z0-9_.\-]+|@[a-z0-9_.\-]+)\s*=\s*"[^"]*\{\{[^}]*\}\}[^"]*"/i', $line) === 1) {
                     $findings[] = new AuditFinding(
                         file: $relativePath,
                         line: $n,
-                        rule: 'lw-unbounded-array',
-                        category: 'livewire',
-                        severity: 'warn',
-                        message: 'Unlocked public array travels both ways in wire:snapshot on every interaction.',
+                        rule: 'alpine-blade-interpolation',
+                        category: 'alpine',
+                        severity: 'error',
+                        message: 'Blade {{ }} inside an Alpine expression attribute is HTML-escaped, not JS-escaped. Use @js() or data-* with $el.dataset.',
                         snippet: trim($line),
                     );
                 }
-            }
 
-            if ($inPhpClass && str_contains($line, '#[Computed') && preg_match('/#\[Computed\s*\([^\]]*\bcache\s*:\s*true\b[^\]]*\)\]/', $line) === 1
-                && ! str_contains($line, 'key:')) {
-                $findings[] = new AuditFinding(
-                    file: $relativePath,
-                    line: $n,
-                    rule: 'lw-cached-computed-no-key',
-                    category: 'livewire',
-                    severity: 'error',
-                    message: '#[Computed(cache: true)] without key: shares one cached value across all users and tenants.',
-                    snippet: trim($line),
-                );
-            }
-
-            // Livewire Blade directives.
-            if ($isBlade && str_contains($line, 'wire:model.live') && preg_match('/wire:model\.live(?!\.debounce)(?![\w.])/', $line) === 1) {
-                $above = ($i > 0 ? $lines[$i - 1] : '')."\n".($i > 1 ? $lines[$i - 2] : '');
-
-                if (preg_match('/<(input|textarea)\b/i', $line."\n".$above) === 1) {
+                if ($hasXFor && str_contains($line, 'x-for') && preg_match('/\bx-for\s*=/', $line) === 1 && ! str_contains($line, ':key') && ! str_contains($line, 'x-bind:key')) {
                     $findings[] = new AuditFinding(
                         file: $relativePath,
                         line: $n,
-                        rule: 'lw-live-text-input',
-                        category: 'livewire',
+                        rule: 'alpine-x-for-no-key',
+                        category: 'alpine',
                         severity: 'warn',
-                        message: 'wire:model.live on a text input fires one request per keystroke. Use .blur, .change, or .live.debounce.300ms.',
+                        message: 'x-for without :key loses DOM identity on reorder or filter updates.',
                         snippet: trim($line),
                     );
                 }
-            }
 
-            if ($isBlade && str_contains($line, 'wire:poll') && preg_match('/wire:poll(?![.\w])/', $line) === 1) {
-                $findings[] = new AuditFinding(
-                    file: $relativePath,
-                    line: $n,
-                    rule: 'lw-poll-no-interval',
-                    category: 'livewire',
-                    severity: 'warn',
-                    message: 'wire:poll without an interval polls every 2.5s continuously. Add an explicit interval (e.g. .30s) and .visible.',
-                    snippet: trim($line),
-                );
-            }
+                if ($hasHeadTag && $inHead && stripos($line, '<script') !== false && preg_match('/<script\b[^>]*\bsrc\s*=/i', $line) === 1
+                    && preg_match('/\b(?:defer|async)\b|\btype\s*=\s*["\']module["\']/i', $line) !== 1) {
+                    $findings[] = new AuditFinding(
+                        file: $relativePath,
+                        line: $n,
+                        rule: 'cwv-render-blocking-script',
+                        category: 'cwv',
+                        severity: 'error',
+                        message: 'Render-blocking <script src> in <head> without defer, async, or type="module".',
+                        snippet: trim($line),
+                    );
+                }
 
-            // Alpine rules.
-            if ($isBlade && str_contains($line, '{{')
-                && ! str_contains($line, '@js(') && ! str_contains($line, 'Js::from(')
-                && preg_match('/\b(?:x-data|x-init|x-on:[a-z0-9_.\-]+|@[a-z0-9_.\-]+)\s*=\s*"[^"]*\{\{[^}]*\}\}[^"]*"/i', $line) === 1) {
-                $findings[] = new AuditFinding(
-                    file: $relativePath,
-                    line: $n,
-                    rule: 'alpine-blade-interpolation',
-                    category: 'alpine',
-                    severity: 'error',
-                    message: 'Blade {{ }} inside an Alpine expression attribute is HTML-escaped, not JS-escaped. Use @js() or data-* with $el.dataset.',
-                    snippet: trim($line),
-                );
-            }
+                if ($hasImgPriority && stripos($line, '<img') !== false && stripos($line, 'fetchpriority') !== false
+                    && preg_match('/<img\b[^>]*>/i', $line, $imgMatch) === 1
+                    && preg_match('/\bfetchpriority\s*=\s*["\']high["\']/i', $imgMatch[0]) === 1
+                    && preg_match('/\bloading\s*=\s*["\']lazy["\']/i', $imgMatch[0]) === 1) {
+                    $findings[] = new AuditFinding(
+                        file: $relativePath,
+                        line: $n,
+                        rule: 'cwv-lcp-lazy-conflict',
+                        category: 'cwv',
+                        severity: 'error',
+                        message: '<img> combines fetchpriority="high" with loading="lazy", which delays LCP.',
+                        snippet: trim($line),
+                    );
+                }
 
-            if ($isBlade && str_contains($line, 'x-for') && preg_match('/\bx-for\s*=/', $line) === 1 && ! str_contains($line, ':key') && ! str_contains($line, 'x-bind:key')) {
-                $findings[] = new AuditFinding(
-                    file: $relativePath,
-                    line: $n,
-                    rule: 'alpine-x-for-no-key',
-                    category: 'alpine',
-                    severity: 'warn',
-                    message: 'x-for without :key loses DOM identity on reorder or filter updates.',
-                    snippet: trim($line),
-                );
-            }
-
-            // CWV & SEO template checks.
-            if ($isBlade && $inHead && stripos($line, '<script') !== false && preg_match('/<script\b[^>]*\bsrc\s*=/i', $line) === 1
-                && preg_match('/\b(?:defer|async)\b|\btype\s*=\s*["\']module["\']/i', $line) !== 1) {
-                $findings[] = new AuditFinding(
-                    file: $relativePath,
-                    line: $n,
-                    rule: 'cwv-render-blocking-script',
-                    category: 'cwv',
-                    severity: 'error',
-                    message: 'Render-blocking <script src> in <head> without defer, async, or type="module".',
-                    snippet: trim($line),
-                );
-            }
-
-            if ($isBlade && stripos($line, '<img') !== false && stripos($line, 'fetchpriority') !== false
-                && preg_match('/<img\b[^>]*>/i', $line, $imgMatch) === 1
-                && preg_match('/\bfetchpriority\s*=\s*["\']high["\']/i', $imgMatch[0]) === 1
-                && preg_match('/\bloading\s*=\s*["\']lazy["\']/i', $imgMatch[0]) === 1) {
-                $findings[] = new AuditFinding(
-                    file: $relativePath,
-                    line: $n,
-                    rule: 'cwv-lcp-lazy-conflict',
-                    category: 'cwv',
-                    severity: 'error',
-                    message: '<img> combines fetchpriority="high" with loading="lazy", which delays LCP.',
-                    snippet: trim($line),
-                );
-            }
-
-            if ($isBlade && stripos($line, '<link') !== false && stripos($line, 'preload') !== false
-                && preg_match('/<link\b[^>]*\brel\s*=\s*["\']preload["\'][^>]*\bas\s*=\s*["\']font["\'][^>]*>/i', $line, $linkMatch) === 1
-                && preg_match('/\bcrossorigin\b/i', $linkMatch[0]) !== 1) {
-                $findings[] = new AuditFinding(
-                    file: $relativePath,
-                    line: $n,
-                    rule: 'cwv-font-preload-no-crossorigin',
-                    category: 'cwv',
-                    severity: 'error',
-                    message: 'Font preload lacks crossorigin attribute and will trigger a duplicate font download.',
-                    snippet: trim($line),
-                );
+                if ($hasLinkPreload && stripos($line, '<link') !== false && stripos($line, 'preload') !== false
+                    && preg_match('/<link\b[^>]*\brel\s*=\s*["\']preload["\'][^>]*\bas\s*=\s*["\']font["\'][^>]*>/i', $line, $linkMatch) === 1
+                    && preg_match('/\bcrossorigin\b/i', $linkMatch[0]) !== 1) {
+                    $findings[] = new AuditFinding(
+                        file: $relativePath,
+                        line: $n,
+                        rule: 'cwv-font-preload-no-crossorigin',
+                        category: 'cwv',
+                        severity: 'error',
+                        message: 'Font preload lacks crossorigin attribute and will trigger a duplicate font download.',
+                        snippet: trim($line),
+                    );
+                }
             }
         }
 
         // Class-based Blade component detection.
         if (! $isBlade && str_contains($source, 'Illuminate\\View\\Component')
             && preg_match('/extends\s+(?:\\\\Illuminate\\\\View\\\\)?Component\b/', $source) === 1) {
+            $lines ??= explode("\n", $source);
             $classLine = self::findLine($lines, '/class\s+\w+/');
             $findings[] = new AuditFinding(
                 file: $relativePath,

@@ -25,6 +25,10 @@ final readonly class SnapshotReader
 
     public static function read(string $html): self
     {
+        if (! str_contains($html, 'wire:snapshot=')) {
+            return new self([], 0);
+        }
+
         $quote = chr(34);
 
         preg_match_all(

@@ -12,7 +12,7 @@ final readonly class AttributePhpEmitter
     /**
      * @param  list<array{name: string, value: string, bound: bool, short: bool, boolean: bool, rawAttr: bool}>  $attributes
      */
-    public static function compile(array $attributes): string
+    public static function compile(array $attributes, bool $escapeBound = false): string
     {
         if ($attributes === []) {
             return '[]';
@@ -36,7 +36,9 @@ final readonly class AttributePhpEmitter
             if ($attr['boolean']) {
                 $valPhp = 'true';
             } elseif ($attr['bound'] || $attr['short']) {
-                $valPhp = $attr['value'];
+                $valPhp = $escapeBound && $attr['name'] !== 'attributes' && $attr['value'] !== 'true' && ! is_numeric($attr['value'])
+                    ? '\\Illuminate\\View\\Compilers\\BladeCompiler::sanitizeComponentAttribute('.$attr['value'].')'
+                    : $attr['value'];
             } else {
                 $valPhp = self::compileInterpolatedString($attr['value']);
             }
@@ -50,7 +52,7 @@ final readonly class AttributePhpEmitter
 
                 $combined = $attr['name'] === 'style'
                     ? sprintf("trim(rtrim((string) (%s), ';') . '; ' . (string) (%s))", $prevVal, $valPhp)
-                    : sprintf("trim((string) (%s) . ' ' . (string) (%s))", $prevVal, $valPhp);
+                    : sprintf("implode(' ', array_filter([(string) (%s), (string) (%s)], static fn (string \$v): bool => \$v !== ''))", $prevVal, $valPhp);
 
                 $entries[$idx] = sprintf('%s => %s', $key, $combined);
 
@@ -81,6 +83,32 @@ final readonly class AttributePhpEmitter
         }
 
         return '['.implode(', ', $entries).']';
+    }
+
+    /**
+     * Compile a literal key-set PHP array of bound non-boolean attributes that require
+     * `BladeCompiler::sanitizeComponentAttribute()` when kept in `$attributes`.
+     *
+     * @param  list<array{name: string, value: string, bound: bool, short: bool, boolean: bool, rawAttr: bool}>  $attributes
+     */
+    public static function boundKeysPhp(array $attributes): string
+    {
+        $keys = [];
+
+        foreach ($attributes as $attr) {
+            if (
+                ! $attr['rawAttr']
+                && ! $attr['boolean']
+                && ($attr['bound'] || $attr['short'])
+                && $attr['name'] !== 'attributes'
+                && $attr['value'] !== 'true'
+                && ! is_numeric($attr['value'])
+            ) {
+                $keys[$attr['name']] = var_export($attr['name'], true).' => true';
+            }
+        }
+
+        return $keys === [] ? '[]' : '['.implode(', ', $keys).']';
     }
 
     /**

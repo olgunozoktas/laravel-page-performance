@@ -161,7 +161,7 @@ final class BladeCompiler
      */
     private function compileTag(ComponentTag $tag, ComponentResolver $resolver, BladeFolder $folder, int $depth, array $activeFns = []): ?string
     {
-        if ($tag->hasRawPhpAttributes) {
+        if ($tag->hasRawPhpAttributes || $tag->hasConditionalSlots) {
             return null;
         }
 
@@ -195,7 +195,6 @@ final class BladeCompiler
             && $this->config->shouldPromoteStaticMemoToFold()
             && $strategy['isPure']
             && $compiledTag->hasOnlyStaticInputs()
-            && ! $compiledTag->hasConditionalSlots
         );
 
         if ($shouldTryFold) {
@@ -218,11 +217,11 @@ final class BladeCompiler
         if ($strategy['memo'] && ($compiledTag->selfClosing || $compiledTag->hasStaticSlotsOnly())) {
             $persistent = $this->config->shouldUsePersistentMemo() && $strategy['isPure'];
 
-            return $this->emitMemoizedCall($compiledTag, $path, $strategy['isLeaf'], $strategy['usesThis'], $persistent, $isNestedSelf);
+            return $this->emitMemoizedCall($compiledTag, $path, $fn, $strategy['isLeaf'], $strategy['usesThis'], $persistent, $isNestedSelf);
         }
 
         // Strategy 3: Direct compiled PHP function invocation.
-        return $this->emitFunctionCall($compiledTag, $path, 'compiled', $strategy['isLeaf'], $strategy['usesThis'], $isNestedSelf);
+        return $this->emitFunctionCall($compiledTag, $path, 'compiled', $strategy['isLeaf'], $strategy['usesThis'], $isNestedSelf, $fn);
     }
 
     /**
@@ -257,14 +256,14 @@ final class BladeCompiler
         );
     }
 
-    private function emitMemoizedCall(ComponentTag $tag, string $path, bool $isLeaf = false, bool $usesThis = true, bool $persistent = false, bool $isNestedSelf = false): string
+    private function emitMemoizedCall(ComponentTag $tag, string $path, string $fn, bool $isLeaf = false, bool $usesThis = true, bool $persistent = false, bool $isNestedSelf = false): string
     {
         $attrPhp = AttributePhpEmitter::compile($tag->attributes);
-        $slotFingerprint = $tag->selfClosing
-            ? ''
-            : hash('xxh128', $tag->defaultSlot.'|'.serialize($tag->namedSlots));
+        $boundKeysPhp = AttributePhpEmitter::boundKeysPhp($tag->attributes);
+        $slotFingerprint = ($tag->selfClosing ? '' : hash('xxh128', $tag->defaultSlot.'|'.serialize($tag->namedSlots)))
+            .($boundKeysPhp !== '[]' ? '|b:'.hash('xxh128', $boundKeysPhp) : '');
 
-        $innerCall = $this->emitFunctionCall($tag, $path, 'memoized', $isLeaf, $usesThis, $isNestedSelf);
+        $innerCall = $this->emitFunctionCall($tag, $path, 'memoized', $isLeaf, $usesThis, $isNestedSelf, $fn, '$__perfMemoAttrs', $boundKeysPhp);
         $nameExport = var_export($tag->name, true);
         $pathExport = var_export($path, true);
         $slotFpExport = var_export($slotFingerprint, true);
@@ -272,10 +271,10 @@ final class BladeCompiler
 
         return implode('', [
             '<?php $__perfRt = \\Olgun\\PagePerformance\\Blade\\BladeRuntime::instance(); ',
-            sprintf('$__perfMemoKey = $__perfRt->memoKey(%s, %s, %s%s); ', $nameExport, $attrPhp, $slotFpExport, $persistArg),
-            sprintf('if ($__perfMemoKey !== null && $__perfRt->memoHas($__perfMemoKey%s)): ', $persistArg),
-            sprintf('$__perfRt->recordMemoHit(%s, %s); ', $nameExport, $pathExport),
-            sprintf('echo $__perfRt->memoGet($__perfMemoKey%s); ', $persistArg),
+            sprintf('$__perfMemoAttrs = %s; ', $attrPhp),
+            sprintf('$__perfMemoKey = $__perfRt->memoKey(%s, $__perfMemoAttrs, %s%s); ', $nameExport, $slotFpExport, $persistArg),
+            sprintf('$__perfMemoHit = $__perfMemoKey !== null ? $__perfRt->memoFetch($__perfMemoKey, %s, %s%s) : null; ', $nameExport, $pathExport, $persistArg),
+            'if ($__perfMemoHit !== null): echo $__perfMemoHit; ',
             'else: ob_start(); ?>',
             $innerCall,
             '<?php $__perfMemoHtml = (string) ob_get_clean(); ',
@@ -284,14 +283,16 @@ final class BladeCompiler
         ]);
     }
 
-    private function emitFunctionCall(ComponentTag $tag, string $path, string $strategyName, bool $isLeaf = false, bool $usesThis = true, bool $isNestedSelf = false): string
+    private function emitFunctionCall(ComponentTag $tag, string $path, string $strategyName, bool $isLeaf = false, bool $usesThis = true, bool $isNestedSelf = false, ?string $fn = null, ?string $precomputedAttrs = null, ?string $precomputedBoundKeys = null): string
     {
-        $fn = BladeWrapper::functionName($path);
+        $fn ??= BladeWrapper::functionName($path);
         $hash = substr($fn, strlen('perf_blade_'));
         $pathExport = var_export($path, true);
         $nameExport = var_export($tag->name, true);
         $strategyExport = var_export($strategyName, true);
-        $attrPhp = AttributePhpEmitter::compile($tag->attributes);
+        $attrPhp = $precomputedAttrs ?? AttributePhpEmitter::compile($tag->attributes);
+        $boundKeysPhp = $precomputedBoundKeys ?? AttributePhpEmitter::boundKeysPhp($tag->attributes);
+        $boundArg = $boundKeysPhp !== '[]' ? ', '.$boundKeysPhp : '';
         $thisExpr = $usesThis ? '$__this ?? (isset($this) ? $this : null)' : 'null';
 
         $slotsVar = '$__perfSlots_'.$hash;
@@ -312,25 +313,21 @@ final class BladeCompiler
             $parts[] = sprintf('$__perfT0 = $__perfRt->beginCall(%s, %s, %s); ', $nameExport, $strategyExport, $pathExport);
 
             if ($isLeaf) {
-                $parts[] = sprintf('try { %s($__perfRt, [], %s, [], %s); } finally { if ($__perfT0 !== 0) { $__perfRt->endCall($__perfT0, %s, %s); } } ?>', $fn, $attrPhp, $thisExpr, $nameExport, $strategyExport);
+                $parts[] = sprintf('try { %s($__perfRt, [], %s, [], %s%s); } finally { if ($__perfT0 !== 0) { $__perfRt->endCall($__perfT0, %s, %s); } } ?>', $fn, $attrPhp, $thisExpr, $boundArg, $nameExport, $strategyExport);
             } else {
                 $parts[] = sprintf('$__perfAttrs = %s; $__perfRt->pushData($__perfAttrs); ', $attrPhp);
-                $parts[] = sprintf('try { %s($__perfRt, [], $__perfAttrs, [], %s); } finally { $__perfRt->popData(); if ($__perfT0 !== 0) { $__perfRt->endCall($__perfT0, %s, %s); } } ?>', $fn, $thisExpr, $nameExport, $strategyExport);
+                $parts[] = sprintf('try { %s($__perfRt, [], $__perfAttrs, [], %s%s); } finally { $__perfRt->popData(); if ($__perfT0 !== 0) { $__perfRt->endCall($__perfT0, %s, %s); } } ?>', $fn, $thisExpr, $boundArg, $nameExport, $strategyExport);
             }
 
             return implode('', $parts);
         }
 
-        // Elide nested-variable stack save/restore unless the same component recurses inside its own slots.
         $isRecursive = $isNestedSelf || str_contains($tag->defaultSlot, $fn);
 
-        if (! $isRecursive) {
-            foreach ($tag->namedSlots as $slotData) {
-                if (str_contains($slotData['body'], $fn)) {
-                    $isRecursive = true;
-
-                    break;
-                }
+        foreach ($tag->namedSlots as $slotData) {
+            if ($isRecursive || str_contains($slotData['body'], $fn)) {
+                $isRecursive = true;
+                break;
             }
         }
 
@@ -343,12 +340,9 @@ final class BladeCompiler
         $parts[] = sprintf('%s = $__perfRt->beginCall(%s, %s, %s); ', $timerVar, $nameExport, $strategyExport, $pathExport);
         $parts[] = sprintf('%s = %s; %s = []; $__perfRt->pushData(%s); ?>', $dataVar, $attrPhp, $slotsVar, $dataVar);
 
-        // Capture named slots (including explicit `<x-slot:slot>`).
         foreach ($tag->namedSlots as $slotName => $slotData) {
-            $slotAttrPhp = AttributePhpEmitter::compile($slotData['attributes']);
-            $parts[] = '<?php ob_start(); ?>';
-            $parts[] = $slotData['body'];
-            $parts[] = sprintf(
+            $slotAttrPhp = AttributePhpEmitter::compile($slotData['attributes'], escapeBound: true);
+            $parts[] = '<?php ob_start(); ?>'.$slotData['body'].sprintf(
                 '<?php %s[%s] = new \\Illuminate\\View\\ComponentSlot(trim((string) ob_get_clean()), %s); ?>',
                 $slotsVar,
                 var_export($slotName, true),
@@ -356,11 +350,8 @@ final class BladeCompiler
             );
         }
 
-        // Capture implicit default slot unless `<x-slot:slot>` was provided explicitly.
         if (! isset($tag->namedSlots['slot'])) {
-            $parts[] = '<?php ob_start(); ?>';
-            $parts[] = $tag->defaultSlot;
-            $parts[] = sprintf(
+            $parts[] = '<?php ob_start(); ?>'.$tag->defaultSlot.sprintf(
                 '<?php %s[\'slot\'] = new \\Illuminate\\View\\ComponentSlot(trim((string) ob_get_clean())); ',
                 $slotsVar,
             );
@@ -370,14 +361,12 @@ final class BladeCompiler
 
         $parts[] = sprintf('$__perfRt->pushSlots(%s); ', $slotsVar);
         $parts[] = sprintf(
-            'try { %s($__perfRt, [], %s, %s, %s); } finally { $__perfRt->popData(); ',
+            'try { %s($__perfRt, [], %s, %s, %s%s); } finally { $__perfRt->popData(); if (%s !== 0) { $__perfRt->endCall(%s, %s, %s); } ',
             $fn,
             $dataVar,
             $slotsVar,
             $thisExpr,
-        );
-        $parts[] = sprintf(
-            'if (%s !== 0) { $__perfRt->endCall(%s, %s, %s); } ',
+            $boundArg,
             $timerVar,
             $timerVar,
             $nameExport,

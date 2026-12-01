@@ -109,15 +109,11 @@ final readonly class HtmlAuditor
         }
 
         if (self::enabled('lcp-lazy-conflict', $enabledChecks) && $imgIssues['lcpLazyConflict'] > 0) {
-            $findings[] = new HtmlFinding(
-                'lcp-lazy-conflict',
-                sprintf('%d <img> tag(s) combine fetchpriority="high" with loading="lazy"', $imgIssues['lcpLazyConflict']),
-                true,
-            );
+            $findings[] = new HtmlFinding('lcp-lazy-conflict', sprintf('%d <img> tag(s) combine fetchpriority="high" with loading="lazy"', $imgIssues['lcpLazyConflict']), true);
         }
 
         // 8. CWV (LCP priority contention): > 2 fetchpriority="high" elements
-        if (self::enabled('excess-high-priority', $enabledChecks)) {
+        if (self::enabled('excess-high-priority', $enabledChecks) && stripos($html, 'fetchpriority') !== false) {
             $highCount = preg_match_all('/\bfetchpriority\s*=\s*["\']high["\']/i', $html);
 
             if ($highCount > self::MAX_HIGH_PRIORITY_RESOURCES) {
@@ -206,25 +202,34 @@ final readonly class HtmlAuditor
 
     private static function extractHead(string $html): string
     {
-        if (preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $html, $m) === 1) {
-            return $m[1];
+        $open = stripos($html, '<head');
+
+        if ($open === false) {
+            return '';
         }
 
-        return '';
+        $afterTag = $html[$open + 5] ?? '';
+
+        if ($afterTag !== '>' && ! ctype_space($afterTag)) {
+            return preg_match('/<head\b[^>]*>(.*?)<\/head>/is', $html, $m) === 1 ? $m[1] : '';
+        }
+
+        $gt = strpos($html, '>', $open + 5);
+        $close = $gt !== false ? stripos($html, '</head>', $gt + 1) : false;
+
+        return ($gt !== false && $close !== false) ? substr($html, $gt + 1, $close - $gt - 1) : '';
     }
 
     private static function hasMetaDescription(string $segment): bool
     {
-        if (preg_match_all('/<meta\b[^>]*>/i', $segment, $matches) === 0) {
+        if (stripos($segment, '<meta') === false || preg_match_all('/<meta\b[^>]*>/i', $segment, $matches) === 0) {
             return false;
         }
 
         foreach ($matches[0] as $tag) {
-            if (preg_match('/\bname\s*=\s*["\']description["\']/i', $tag) !== 1) {
-                continue;
-            }
-
-            if (preg_match('/\bcontent\s*=\s*["\']([^"\']+)["\']/i', $tag, $c) === 1 && trim($c[1]) !== '') {
+            if (preg_match('/\bname\s*=\s*["\']description["\']/i', $tag) === 1
+                && preg_match('/\bcontent\s*=\s*["\']([^"\']+)["\']/i', $tag, $c) === 1
+                && trim($c[1]) !== '') {
                 return true;
             }
         }
@@ -294,6 +299,10 @@ final readonly class HtmlAuditor
      */
     private static function inspectImages(string $html): array
     {
+        if (stripos($html, '<img') === false) {
+            return ['missingAlt' => 0, 'missingDimensions' => 0, 'lcpLazyConflict' => 0];
+        }
+
         $missingAlt = 0;
         $missingDimensions = 0;
         $lcpLazyConflict = 0;
@@ -338,8 +347,12 @@ final readonly class HtmlAuditor
 
     private static function hasDuplicateAlpine(string $html): bool
     {
+        if (stripos($html, 'alpinejs') === false) {
+            return false;
+        }
+
         $hasLivewire = str_contains($html, 'wire:snapshot')
-            || preg_match('/<script\b[^>]*src\s*=\s*["\'][^"\']*livewire[^"\']*\.js/i', $html) === 1;
+            || (stripos($html, 'livewire') !== false && preg_match('/<script\b[^>]*src\s*=\s*["\'][^"\']*livewire[^"\']*\.js/i', $html) === 1);
 
         if (! $hasLivewire) {
             return false;
@@ -351,13 +364,19 @@ final readonly class HtmlAuditor
     private static function countDomNodes(string $html): int
     {
         // Strip script/style bodies so JS template strings do not inflate element counts.
-        $cleaned = preg_replace('/<(script|style)\b[^>]*>.*?<\/\1>/is', '', $html) ?? $html;
+        $cleaned = (stripos($html, '<script') !== false || stripos($html, '<style') !== false)
+            ? (preg_replace('/<(script|style)\b[^>]*>.*?<\/\1>/is', '', $html) ?? $html)
+            : $html;
 
         return (int) preg_match_all('/<[a-zA-Z][a-zA-Z0-9:-]*\b/', $cleaned);
     }
 
     private static function maxAlpineDataBytes(string $html): int
     {
+        if (stripos($html, 'x-data') === false) {
+            return 0;
+        }
+
         if (preg_match_all('/\bx-data\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/s', $html, $matches) === 0) {
             return 0;
         }

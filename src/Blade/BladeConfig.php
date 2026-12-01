@@ -138,6 +138,16 @@ final class BladeConfig
     }
 
     /**
+     * Return all raw configured path rules for mirroring to an external optimizer.
+     *
+     * @return array<string, array{compile: bool, memo: bool, fold: bool}>
+     */
+    public function rules(): array
+    {
+        return $this->rules;
+    }
+
+    /**
      * Return all configured directories registered via `in()`.
      *
      * @return list<string>
