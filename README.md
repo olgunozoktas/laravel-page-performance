@@ -218,6 +218,19 @@ php artisan perf:blade-plan --engine=php    # force pure PHP (default: auto)
 php artisan perf:blade-plan --json
 ```
 
+### Strict HTML parity checker (`perf:blade-parity`)
+
+Before turning the compile tier on across an application, verify that rendered pages match standard Blade byte-for-byte:
+
+```bash
+php artisan perf:blade-parity / /dashboard /settings
+php artisan perf:blade-parity /dashboard --as=me@example.com --host=acme.app.test
+php artisan perf:blade-parity /dashboard --ignore-whitespace
+php artisan perf:blade-parity /dashboard --json
+```
+
+The command clears compiled views between passes, renders each URL with the optimizer OFF and ON, normalizes volatile per-request tokens (`_token`, `csrf-token`, `wire:snapshot`, `wire:id`, `nonce`), and prints the exact byte offset, line number, and excerpt of the first mismatch (exit `0` when all URLs match, `1` when any URL differs). Strict byte-for-byte comparison is the default; `--ignore-whitespace` collapses inter-tag whitespace. It refuses to run in production.
+
 ### Livewire snapshot property breakdown & CI regression gate (`perf:pages`)
 
 Inspect which public Livewire properties bloat each snapshot (recording **property names and byte lengths only — never values**), or gate CI builds against deterministic counters (`queries`, `duplicates`, `n_plus_one`, `html_defects`, `blade_unoptimized`, `wire_bytes`, `snapshot_bytes` — never flaky milliseconds):
@@ -563,8 +576,11 @@ php artisan perf:pages --host=acme.app.test # measure subdomain-routed tenant pa
 php artisan perf:pages --no-html-audit     # skip SEO and Core Web Vitals HTML checks
 php artisan perf:pages --param=posts.show:post=hello-world  # a value for a route parameter
 php artisan perf:pages --json              # includes queries, Livewire, Blade optimizer, and HTML audit
+php artisan perf:blade-parity / /dashboard # byte-for-byte HTML parity check (standard Blade vs optimizer)
 php artisan perf:audit                     # static Blade, Livewire, Alpine, and CWV code audit
 ```
+
+**Session guard for `--as=`:** `perf:pages` and `perf:blade-parity` write the session key using the configured session guard (`page-performance.guard`, default `'web'`, env `PAGE_PERFORMANCE_GUARD`) and call `Auth::forgetGuards()` while restoring the default guard between pages, so token-guard API routes (such as `auth:sanctum`) measured earlier in the same sweep never break later signed-in web pages. If your application uses a custom session guard (for example `'admin'`), set `'guard' => 'admin'` in `config/page-performance.php`.
 
 `--param` is repeatable, in the form `route.name:parameter=value`, and wins
 over the config for one run. To measure a page with a parameter on every run,

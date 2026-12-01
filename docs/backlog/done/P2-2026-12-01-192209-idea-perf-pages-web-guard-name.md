@@ -1,6 +1,8 @@
 # perf:pages signs in with the default guard, and fails after an API route
 
 Created: 2026-12-01 (UTC)
+Approved: 2026-12-02 (UTC)
+Done: 2026-12-02 (UTC) — added `page-performance.guard` (`web` default), extracted `SessionGuardHelper` to resolve the session key from the configured session guard and reset `Auth::forgetGuards()` + default guard between pages, documented in README, and proved with Pest tests and an isolated mutation check.
 Priority: **P2**
 Tags: idea, back-end
 Group: perf:pages
@@ -18,10 +20,10 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Items
 
-- [ ] Use the session guard for the key: `Auth::guard(config('page-performance.guard', 'web'))->getName()`.
-- [ ] Reset the auth manager's resolved guards between pages (`Auth::forgetGuards()`), so one page's guard state does
+- [x] Use the session guard for the key: `Auth::guard(config('page-performance.guard', 'web'))->getName()`.
+- [x] Reset the auth manager's resolved guards between pages (`Auth::forgetGuards()`), so one page's guard state does
       not reach the next page.
-- [ ] README: the guard option.
+- [x] README: the guard option.
 
 ## Acceptance
 

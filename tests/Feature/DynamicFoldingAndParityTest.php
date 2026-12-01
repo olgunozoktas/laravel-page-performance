@@ -211,7 +211,9 @@ BLADE;
 
     expect(DirectiveStackGuard::hasConditionalSlots('@if($showHeader)<x-slot:header>Top</x-slot:header>@endif'))->toBeTrue()
         ->and(DirectiveStackGuard::hasConditionalSlots('<x-slot:header>@if($ok)Top@endif</x-slot:header>'))->toBeFalse()
-        ->and(Blade::compileString($tpl))->toContain('perf_blade_');
+        ->and(Blade::compileString($tpl))->not->toContain('<div class="modal">')
+        ->and(Blade::render($tpl, ['showHeader' => true]))->toContain('<header>Dynamic Header</header>')
+        ->and(Blade::render($tpl, ['showHeader' => false]))->not->toContain('<header>');
 });
 
 it('tracks folded child dependencies and invalidates stale compiled parent views automatically', function (): void {

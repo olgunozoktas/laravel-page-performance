@@ -23,6 +23,7 @@ use Olgun\PagePerformance\Blade\ExternalBladeBridge;
 use Olgun\PagePerformance\Blade\FoldManifest;
 use Olgun\PagePerformance\Blade\SpeculationRules;
 use Olgun\PagePerformance\Console\AuditPerformance;
+use Olgun\PagePerformance\Console\CheckBladeParity;
 use Olgun\PagePerformance\Console\MeasurePages;
 use Olgun\PagePerformance\Console\MeasureRequests;
 use Olgun\PagePerformance\Console\PlanBladeOptimization;
@@ -141,6 +142,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             MeasurePages::class,
             MeasureRequests::class,
             AuditPerformance::class,
+            CheckBladeParity::class,
             PlanBladeOptimization::class,
             TraceListCommand::class,
             TraceShowCommand::class,
