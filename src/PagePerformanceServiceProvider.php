@@ -7,25 +7,37 @@ namespace Olgun\PagePerformance;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\View;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
+use Illuminate\View\Engines\CompilerEngine;
 use Illuminate\View\Factory as ViewFactory;
+use Illuminate\View\View as IlluminateView;
 use Olgun\PagePerformance\Blade\BladeCompiler;
 use Olgun\PagePerformance\Blade\BladeConfig;
 use Olgun\PagePerformance\Blade\BladeRuntime;
 use Olgun\PagePerformance\Blade\ComponentResolver;
+use Olgun\PagePerformance\Blade\FoldManifest;
 use Olgun\PagePerformance\Blade\SpeculationRules;
 use Olgun\PagePerformance\Console\AuditPerformance;
 use Olgun\PagePerformance\Console\MeasurePages;
 use Olgun\PagePerformance\Console\MeasureRequests;
+use Olgun\PagePerformance\Console\PlanBladeOptimization;
+use Olgun\PagePerformance\Console\TraceClearCommand;
+use Olgun\PagePerformance\Console\TraceListCommand;
+use Olgun\PagePerformance\Console\TraceShowCommand;
+use Olgun\PagePerformance\Trace\TraceMiddleware;
+use Olgun\PagePerformance\Trace\TraceRecorder;
+use Olgun\PagePerformance\Trace\TraceStore;
 
 /**
- * Registers the Blade component optimizer and the console measurement/audit commands.
+ * Registers the Blade component optimizer, debug-only fold invalidation &
+ * flame-chart tracer, and the console measurement/audit/planning commands.
  *
  * ZERO PROFILING OVERHEAD IN PRODUCTION: no `DB::listen`, no Livewire listener,
- * no HTTP client listener, no global middleware, and no wildcard `View::composer('*')`
- * are registered during web requests. Profilers attach ONLY for the duration of
- * `perf:pages` / `perf:requests` and detach in a `finally`.
+ * no HTTP client listener, no debug middleware, and no wildcard `View::composer('*')`
+ * are registered during production web requests.
  */
 final class PagePerformanceServiceProvider extends ServiceProvider
 {
@@ -36,6 +48,16 @@ final class PagePerformanceServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__.'/../config/page-performance.php', 'page-performance');
 
         $this->app->singleton(BladeConfig::class);
+        $this->app->singleton(FoldManifest::class);
+        $this->app->singleton(TraceRecorder::class);
+
+        $this->app->singleton(TraceStore::class, static function (): TraceStore {
+            $path = config()->string('page-performance.trace.path', storage_path('perf-traces'));
+            $maxFiles = config()->integer('page-performance.trace.max_files', 100);
+            $ttlHours = config()->integer('page-performance.trace.ttl_hours', 24);
+
+            return new TraceStore($path, $maxFiles, $ttlHours);
+        });
 
         $this->app->singleton(BladeRuntime::class, function (Application $app): BladeRuntime {
             /** @var ViewFactory $view */
@@ -59,8 +81,10 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             $config = $app->make(BladeConfig::class);
             /** @var BladeRuntime $runtime */
             $runtime = $app->make(BladeRuntime::class);
+            /** @var FoldManifest $manifest */
+            $manifest = $app->make(FoldManifest::class);
 
-            $compiler = new BladeCompiler($blade, $config, $runtime);
+            $compiler = new BladeCompiler($blade, $config, $runtime, $manifest);
 
             if (! config()->boolean('page-performance.blade.enabled', true)) {
                 $compiler->disable();
@@ -77,8 +101,11 @@ final class PagePerformanceServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureBladePaths();
+        $this->registerViewMacros();
         $this->registerBladeDirectives();
         $this->registerBladePrecompiler();
+        $this->registerFoldInvalidationWatcher();
+        $this->registerDebugTracer();
         $this->registerOctaneFlush();
 
         if (! $this->app->runningInConsole()) {
@@ -89,6 +116,10 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             MeasurePages::class,
             MeasureRequests::class,
             AuditPerformance::class,
+            PlanBladeOptimization::class,
+            TraceListCommand::class,
+            TraceShowCommand::class,
+            TraceClearCommand::class,
         ]);
 
         $this->publishes([
@@ -109,6 +140,14 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             $bladeConfig->minifyWhitespace(true);
         }
 
+        if (config()->boolean('page-performance.blade.auto_safe_fold', false)) {
+            $bladeConfig->autoSafeFold(true);
+        }
+
+        if (config()->boolean('page-performance.blade.debug', false)) {
+            $bladeConfig->debug(true);
+        }
+
         /** @var array<int|string, mixed> $paths */
         $paths = config()->array('page-performance.blade.paths', []);
 
@@ -123,6 +162,24 @@ final class PagePerformanceServiceProvider extends ServiceProvider
                     fold: (bool) ($entry['fold'] ?? false),
                 );
             }
+        }
+    }
+
+    private function registerViewMacros(): void
+    {
+        if (! ViewFactory::hasMacro('pushConsumableComponentData')) {
+            View::macro('pushConsumableComponentData', function (array $data): void {
+                /** @var ViewFactory $this */
+                $this->componentStack[] = new HtmlString('');
+                $this->componentData[$this->currentComponent()] = $data;
+            });
+        }
+
+        if (! ViewFactory::hasMacro('popConsumableComponentData')) {
+            View::macro('popConsumableComponentData', function (): void {
+                /** @var ViewFactory $this */
+                array_pop($this->componentStack);
+            });
         }
     }
 
@@ -159,13 +216,77 @@ final class PagePerformanceServiceProvider extends ServiceProvider
 
     private function registerBladePrecompiler(): void
     {
-        // prepareStringsForCompilationUsing runs BEFORE Laravel's compileComponentTags(),
-        // so our optimizer sees raw `<x-...>` tags before Blade rewrites them to @component().
         Blade::prepareStringsForCompilationUsing(function (string $template): string {
             /** @var BladeCompiler $compiler */
             $compiler = $this->app->make(BladeCompiler::class);
 
             return $compiler->compile($template);
+        });
+    }
+
+    /**
+     * Automatically recompile parent views when a folded child component changes
+     * on disk — ONLY active in debug/local mode (zero production overhead).
+     */
+    private function registerFoldInvalidationWatcher(): void
+    {
+        $watchConfig = config('page-performance.blade.watch_folded');
+        $shouldWatch = is_bool($watchConfig) ? $watchConfig : $this->app->hasDebugModeEnabled();
+
+        if (! $shouldWatch) {
+            return;
+        }
+
+        View::composer('*', function (IlluminateView $view): void {
+            $path = $view->getPath();
+
+            if (! str_ends_with($path, '.blade.php')) {
+                return;
+            }
+
+            $engine = $view->getEngine();
+
+            if (! $engine instanceof CompilerEngine) {
+                return;
+            }
+
+            $compiler = $engine->getCompiler();
+
+            if ($compiler->isExpired($path)) {
+                return;
+            }
+
+            /** @var FoldManifest $manifest */
+            $manifest = $this->app->make(FoldManifest::class);
+            $compiledPath = $compiler->getCompiledPath($path);
+
+            if ($manifest->isCompiledViewExpired($compiledPath)) {
+                /** @var BladeCompiler $bladeOptimizer */
+                $bladeOptimizer = $this->app->make(BladeCompiler::class);
+                $bladeOptimizer->resetCaches();
+                $compiler->compile($path);
+            }
+        });
+    }
+
+    /**
+     * Attach local/debug flame-chart tracing middleware and routes after app boot.
+     */
+    private function registerDebugTracer(): void
+    {
+        $this->app->booted(function (): void {
+            /** @var BladeConfig $config */
+            $config = $this->app->make(BladeConfig::class);
+
+            if (! $config->isDebugging()) {
+                return;
+            }
+
+            if ($this->app->isProduction() && ! config()->boolean('page-performance.trace.allow_in_production', false)) {
+                return;
+            }
+
+            TraceMiddleware::register();
         });
     }
 

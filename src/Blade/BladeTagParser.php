@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance\Blade;
 
+use Illuminate\Support\Str;
+
 /**
  * Nesting-aware parser for Blade `<x-...>` anonymous component tags.
  *
@@ -115,6 +117,7 @@ final readonly class BladeTagParser
         }
 
         $innerBody = substr($template, $bodyStart, $closeInfo['start'] - $bodyStart);
+        $hasConditionalSlots = DirectiveStackGuard::hasConditionalSlots($innerBody);
         [$defaultSlot, $namedSlots] = self::extractSlots($innerBody);
 
         return new ComponentTag(
@@ -126,6 +129,7 @@ final readonly class BladeTagParser
             defaultSlot: $defaultSlot,
             namedSlots: $namedSlots,
             hasRawPhpAttributes: $hasRawPhp,
+            hasConditionalSlots: $hasConditionalSlots,
         );
     }
 
@@ -241,22 +245,25 @@ final readonly class BladeTagParser
             }
 
             $header = substr($body, $next, $slotHeaderEnd['gt'] - $next + 1);
+            $rawSlotName = null;
             $slotName = null;
             $attrSegment = '';
 
             if (preg_match('/^<x-slot:([a-zA-Z0-9_\-.]+)(.*)>$/s', $header, $m) === 1) {
-                $slotName = $m[1];
+                $rawSlotName = $m[1];
+                $slotName = str_contains($rawSlotName, '-') ? Str::camel($rawSlotName) : $rawSlotName;
                 $attrSegment = $m[2];
             } elseif (preg_match('/^<x-slot\s+(.*)>$/s', $header, $m) === 1) {
                 $attrSegment = $m[1];
 
                 if (preg_match('/\bname\s*=\s*["\']([^"\']+)["\']/', $attrSegment, $nameMatch) === 1) {
-                    $slotName = $nameMatch[1];
+                    $rawSlotName = $nameMatch[1];
+                    $slotName = $rawSlotName;
                     $attrSegment = (string) preg_replace('/\bname\s*=\s*["\'][^"\']+["\']/', '', $attrSegment, 1);
                 }
             }
 
-            if ($slotName === null || str_starts_with($slotName, '$')) {
+            if ($slotName === null || $rawSlotName === null || str_starts_with($rawSlotName, '$')) {
                 $defaultParts[] = substr($body, $cursor, $slotHeaderEnd['gt'] + 1 - $cursor);
                 $cursor = $slotHeaderEnd['gt'] + 1;
 
@@ -273,7 +280,7 @@ final readonly class BladeTagParser
                 continue;
             }
 
-            $closePattern = '/<\/x-slot(?::'.preg_quote($slotName, '/').')?\s*>/';
+            $closePattern = '/<\/x-slot(?::'.preg_quote($rawSlotName, '/').')?\s*>/';
 
             if (preg_match($closePattern, $body, $closeMatch, PREG_OFFSET_CAPTURE, $slotHeaderEnd['gt'] + 1) !== 1) {
                 $defaultParts[] = substr($body, $cursor);

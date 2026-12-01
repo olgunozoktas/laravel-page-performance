@@ -88,7 +88,8 @@ final readonly class BladeWrapper
         }
 
         if ($needsAttributes || $parsed->props !== []) {
-            $out .= "if ((\$__data['attributes'] ?? null) instanceof \\Illuminate\\View\\ComponentAttributeBag) {\$__attributes = array_merge(\$__data['attributes']->getAttributes(), \$__attributes); unset(\$__data['attributes']);}\n";
+            $out .= "if (array_key_exists('attributes', \$__attributes)) { \$__attributes = \$__perfBlade->mergeAttributes(\$__attributes); }\n";
+            $out .= "if ((\$__data['attributes'] ?? null) instanceof \\Illuminate\\View\\ComponentAttributeBag) { \$__attributes = \$__perfBlade->mergeAttributes(array_merge(\$__attributes, ['attributes' => \$__data['attributes']])); unset(\$__data['attributes']); }\n";
         }
 
         // Resolve @props: match both exact name and kebab-case attribute name, remove matched keys from $attributes.
