@@ -22,6 +22,7 @@ final readonly class ComponentTag
         public string $defaultSlot,
         public array $namedSlots,
         public bool $hasRawPhpAttributes,
+        public bool $hasConditionalSlots = false,
     ) {}
 
     public function hasAnySlotContent(): bool

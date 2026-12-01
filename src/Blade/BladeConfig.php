@@ -19,6 +19,10 @@ final class BladeConfig
 
     private bool $minifyWhitespace = false;
 
+    private bool $autoSafeFold = false;
+
+    private bool $debug = false;
+
     private int $revision = 0;
 
     /** @var array<string, string> */
@@ -78,6 +82,39 @@ final class BladeConfig
         return $this->minifyWhitespace;
     }
 
+    /**
+     * Automatically treat `@props` variables that are only echoed via `{{ $prop }}`
+     * (never branched on or used in PHP blocks) as pass-through safe when folding.
+     */
+    public function autoSafeFold(bool $enabled = true): self
+    {
+        $this->autoSafeFold = $enabled;
+        $this->revision++;
+
+        return $this;
+    }
+
+    public function shouldAutoSafeFold(): bool
+    {
+        return $this->autoSafeFold;
+    }
+
+    /**
+     * Enable local/debug flame-chart component + SQL + memory tracing.
+     */
+    public function debug(bool $enabled = true): self
+    {
+        $this->debug = $enabled;
+        $this->revision++;
+
+        return $this;
+    }
+
+    public function isDebugging(): bool
+    {
+        return $this->debug;
+    }
+
     public function revision(): int
     {
         return $this->revision;
@@ -125,6 +162,8 @@ final class BladeConfig
         $this->rules = [];
         $this->autoVendorAnonymous = false;
         $this->minifyWhitespace = false;
+        $this->autoSafeFold = false;
+        $this->debug = false;
         $this->normalizedCache = [];
         $this->revision++;
 

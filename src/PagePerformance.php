@@ -7,13 +7,18 @@ namespace Olgun\PagePerformance;
 use Olgun\PagePerformance\Blade\BladeCompiler;
 use Olgun\PagePerformance\Blade\BladeConfig;
 use Olgun\PagePerformance\Blade\BladeRuntime;
+use Olgun\PagePerformance\Blade\FoldManifest;
+use Olgun\PagePerformance\Trace\TraceRecorder;
 
 /**
- * Public entry point for configuring the built-in Blade component optimizer.
+ * Public entry point for configuring the built-in Blade component optimizer
+ * and local/debug flame-chart profiler.
  *
  * Example in AppServiceProvider::boot():
  *
  *     PagePerformance::optimize()
+ *         ->autoSafeFold(true)
+ *         ->minifyWhitespace(true)
  *         ->in(resource_path('views/components'))
  *         ->in(resource_path('views/components/icons'), memo: true)
  *         ->in(resource_path('views/components/ui'), fold: true)
@@ -58,6 +63,24 @@ final class PagePerformance
         $compiler->strictFold($strict);
     }
 
+    public static function autoSafeFold(bool $enabled = true): void
+    {
+        self::optimize()->autoSafeFold($enabled);
+    }
+
+    /**
+     * Enable local/debug unified Blade + SQL + Memory flame-chart tracing.
+     */
+    public static function debug(bool $enabled = true): void
+    {
+        self::optimize()->debug($enabled);
+    }
+
+    public static function isDebugging(): bool
+    {
+        return self::optimize()->isDebugging();
+    }
+
     public static function flushState(): void
     {
         if (app()->resolved(BladeRuntime::class)) {
@@ -70,6 +93,19 @@ final class PagePerformance
             /** @var BladeCompiler $compiler */
             $compiler = app(BladeCompiler::class);
             $compiler->resetCaches();
+        }
+
+        if (app()->resolved(FoldManifest::class)) {
+            /** @var FoldManifest $manifest */
+            $manifest = app(FoldManifest::class);
+            $manifest->flushCheckedPaths();
+            $manifest->resetRecorded();
+        }
+
+        if (app()->resolved(TraceRecorder::class)) {
+            /** @var TraceRecorder $recorder */
+            $recorder = app(TraceRecorder::class);
+            $recorder->reset();
         }
     }
 }

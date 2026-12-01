@@ -4,35 +4,47 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance\Blade;
 
+use Illuminate\Container\Container;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Support\Htmlable;
+use Illuminate\Support\Str;
 use Illuminate\Support\ViewErrorBag;
 use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
+use Illuminate\View\ComponentAttributeBag;
 use Illuminate\View\Factory as ViewFactory;
+use Olgun\PagePerformance\Trace\TraceRecorder;
 
 /**
  * Runtime support for compiled Blade component functions.
  *
- * Key improvements over upstream Blaze:
- * - Zero `View::composer('*')` overhead: resolved once via {@see instance()}.
- * - Separate compiled-function cache directory (`perf-blade/`), leaving
- *   Laravel's own compiled view files untouched so `view()` and `@include()`
- *   continue working without manual exclusions.
- * - Bounded request memoization (`memoLimit`, default 2,048 entries) with
- *   support for both self-closing components and static-slot components.
- * - `@aware` consumable stack with fallback to Blade's `$__env` stack across
- *   optimized/unoptimized component boundaries.
+ * Key advantages over upstream Blaze:
+ * - Zero `View::composer('*')` overhead in production: resolved once via {@see instance()}.
+ * - Separate compiled-function cache directory (`perf-blade/`), leaving Laravel's
+ *   own compiled view files untouched so `view()` and `@include()` never break.
+ * - Bounded request memoization (`memoLimit`, default 2,048 entries) supporting
+ *   both self-closing components and static-slot components with fast scalar keys.
+ * - Full `@aware` parity: kebab-case to camelCase key normalization, slot lookup,
+ *   callable default evaluation, and cross-boundary fallback to Blade's `$__env`.
+ * - Unified `beginCall`/`endCall` hooks for both `BladeProfiler` and `TraceRecorder`
+ *   with zero production overhead when neither observer is attached.
  */
 final class BladeRuntime
 {
     private static ?self $instance = null;
 
+    private bool $folding = false;
+
     /** @var list<array<string, mixed>> */
     private array $dataStack = [];
 
-    /** @var array<string, string> */
-    private array $memo = [];
+    /** @var list<array<string, mixed>> */
+    private array $slotsStack = [];
+
+    private readonly BladeMemoStore $memoStore;
 
     private ?BladeProfiler $profiler = null;
+
+    private ?TraceRecorder $traceRecorder = null;
 
     /** @var array<string, string> source path => compiled function file path */
     private array $compiledPaths = [];
@@ -42,18 +54,22 @@ final class BladeRuntime
         private readonly ViewFactory $view,
         private readonly LaravelBladeCompiler $blade,
         private readonly string $cacheDirectory,
-        private readonly int $memoLimit = 2_048,
+        int $memoLimit = 2_048,
         private readonly ?BladeConfig $config = null,
-    ) {}
+    ) {
+        $this->memoStore = new BladeMemoStore($memoLimit);
+    }
 
     public static function instance(): self
     {
-        if (self::$instance instanceof self) {
+        $current = Container::getInstance();
+
+        if (self::$instance instanceof self && self::$instance->app === $current) {
             return self::$instance;
         }
 
         /** @var self $resolved */
-        $resolved = app(self::class);
+        $resolved = $current->make(self::class);
         self::$instance = $resolved;
 
         return $resolved;
@@ -81,6 +97,16 @@ final class BladeRuntime
         return $shared instanceof ViewErrorBag ? $shared : new ViewErrorBag;
     }
 
+    public function isFolding(): bool
+    {
+        return $this->folding;
+    }
+
+    public function setFolding(bool $folding): void
+    {
+        $this->folding = $folding;
+    }
+
     public function attachProfiler(?BladeProfiler $profiler): void
     {
         $this->profiler = $profiler;
@@ -91,11 +117,50 @@ final class BladeRuntime
         return $this->profiler;
     }
 
+    public function attachTraceRecorder(?TraceRecorder $recorder): void
+    {
+        $this->traceRecorder = $recorder;
+    }
+
+    public function traceRecorder(): ?TraceRecorder
+    {
+        return $this->traceRecorder;
+    }
+
+    public function beginCall(string $name, string $strategy, ?string $file = null): int
+    {
+        if ($this->profiler === null && $this->traceRecorder === null) {
+            return 0;
+        }
+
+        $this->traceRecorder?->startSpan($name, $strategy, $file);
+
+        return hrtime(true);
+    }
+
+    public function endCall(int $startNs, string $name, string $strategy, bool $memoHit = false): void
+    {
+        if ($startNs === 0) {
+            return;
+        }
+
+        $ms = (hrtime(true) - $startNs) / 1e6;
+        $this->profiler?->record($name, $strategy, $ms, $memoHit);
+        $this->traceRecorder?->stopSpan($memoHit ? true : null);
+    }
+
+    public function recordMemoHit(string $name, ?string $file = null): void
+    {
+        $this->profiler?->record($name, 'memoized', 0.0, true);
+
+        if ($this->traceRecorder !== null) {
+            $this->traceRecorder->startSpan($name, 'memoized', $file);
+            $this->traceRecorder->stopSpan(true);
+        }
+    }
+
     /**
      * Compile (or reuse cached) PHP function file for an anonymous component.
-     *
-     * Stored in `<compiled>/perf-blade/<hash>.php`, separate from Laravel's
-     * standard view cache so direct `view()` / `@include()` calls never break.
      */
     public function compileFunction(string $sourcePath): string
     {
@@ -134,110 +199,171 @@ final class BladeRuntime
     }
 
     /**
-     * @param  array<string, mixed>  $data
+     * Escape a bound attribute value while folding, converting PROP placeholders
+     * into ATTR placeholders so they restore escaped inside PHP contexts (Blaze PR #244).
      */
-    public function pushData(array $data): void
+    public static function sanitizeFoldedAttribute(mixed $value): mixed
     {
+        $sanitized = LaravelBladeCompiler::sanitizeComponentAttribute($value);
+
+        if ($value instanceof Htmlable || ! is_string($sanitized)) {
+            return $sanitized;
+        }
+
+        return str_replace(FoldPlaceholderEngine::PROP_PREFIX, FoldPlaceholderEngine::ATTR_PREFIX, $sanitized);
+    }
+
+    /**
+     * Merge an attribute bag passed via `:attributes="$attributes"` with the
+     * component's own attributes (properly merging `class` and `style`).
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    public function mergeAttributes(array $attributes): array
+    {
+        if (! array_key_exists('attributes', $attributes)) {
+            return $attributes;
+        }
+
+        $parent = $attributes['attributes'];
+
+        if (! $parent instanceof ComponentAttributeBag) {
+            $attributes['attributes'] = $this->folding
+                ? self::sanitizeFoldedAttribute($parent)
+                : LaravelBladeCompiler::sanitizeComponentAttribute($parent);
+
+            return $attributes;
+        }
+
+        unset($attributes['attributes']);
+
+        /** @var array<string, mixed> $parentAttrs */
+        $parentAttrs = $parent->getAttributes();
+
+        if ($attributes === [] && ! array_key_exists('class', $parentAttrs) && ! array_key_exists('style', $parentAttrs)) {
+            return $parentAttrs;
+        }
+
+        /** @var array<string, mixed> $merged */
+        $merged = (new BladeAttributeBag($parentAttrs))->merge($attributes, false)->getAttributes();
+
+        return $merged;
+    }
+
+    /**
+     * Push component attributes and optional slots onto the `@aware` stack,
+     * normalizing kebab-case keys to camelCase while preserving originals.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<string, mixed>  $slots
+     */
+    public function pushData(array $data, array $slots = []): void
+    {
+        if (($data['attributes'] ?? null) instanceof ComponentAttributeBag) {
+            /** @var array<string, mixed> $bagAttrs */
+            $bagAttrs = $data['attributes']->getAttributes();
+            unset($data['attributes']);
+            $data = array_merge($bagAttrs, $data);
+        }
+
+        foreach ($data as $key => $value) {
+            if (str_contains((string) $key, '-')) {
+                $camel = Str::camel((string) $key);
+
+                if (! array_key_exists($camel, $data)) {
+                    $data[$camel] = $value;
+                }
+            }
+        }
+
         $this->dataStack[] = $data;
+        $this->slotsStack[] = $slots;
+    }
+
+    /**
+     * Attach rendered slots to the current stack frame for `@aware` slot lookups.
+     *
+     * @param  array<string, mixed>  $slots
+     */
+    public function pushSlots(array $slots): void
+    {
+        $top = count($this->slotsStack) - 1;
+
+        if ($top >= 0) {
+            $this->slotsStack[$top] = $slots;
+        }
     }
 
     public function popData(): void
     {
         array_pop($this->dataStack);
+        array_pop($this->slotsStack);
     }
 
     /**
-     * Resolve an `@aware` value from the nearest compiled ancestor, falling
-     * back to Laravel's standard Blade consumable component stack.
+     * Resolve an `@aware` value from the nearest compiled ancestor (checking
+     * slots before attributes, matching Laravel Blade), falling back to Blade's
+     * consumable component stack.
      */
     public function aware(string $key, mixed $default = null): mixed
     {
+        $camelKey = str_contains($key, '-') ? Str::camel($key) : $key;
+
         for ($i = count($this->dataStack) - 1; $i >= 0; $i--) {
+            if (array_key_exists($key, $this->slotsStack[$i])) {
+                return $this->slotsStack[$i][$key];
+            }
+
+            if ($camelKey !== $key && array_key_exists($camelKey, $this->slotsStack[$i])) {
+                return $this->slotsStack[$i][$camelKey];
+            }
+
             if (array_key_exists($key, $this->dataStack[$i])) {
                 return $this->dataStack[$i][$key];
             }
+
+            if ($camelKey !== $key && array_key_exists($camelKey, $this->dataStack[$i])) {
+                return $this->dataStack[$i][$camelKey];
+            }
         }
 
-        return $this->view->getConsumableComponentData($key, $default);
+        $sentinel = new \stdClass;
+        $fromBlade = $this->view->getConsumableComponentData($key, $sentinel);
+
+        if ($fromBlade !== $sentinel) {
+            return $fromBlade;
+        }
+
+        return value($default);
     }
 
     /**
-     * Build a deterministic per-request memo key, or null when any input value
-     * cannot be safely serialized (e.g. Closures or non-scalar objects).
-     *
-     * Fast-path avoids `serialize()` and `xxh128` for empty or small flat scalar
-     * parameter maps (the 90%+ common case for icons, badges, and buttons).
-     *
      * @param  array<string, mixed>  $params
      */
     public function memoKey(string $component, array $params, string $slotFingerprint = ''): ?string
     {
-        if ($params === []) {
-            return $component."\0".$slotFingerprint;
-        }
-
-        if (count($params) <= 8) {
-            $fast = $component."\0".$slotFingerprint;
-            $allFlatScalars = true;
-
-            foreach ($params as $key => $value) {
-                if (is_string($value)) {
-                    $fast .= "\x1f".$key.'=s'.strlen($value).':'.$value;
-                } elseif (is_int($value)) {
-                    $fast .= "\x1f".$key.'=i'.$value;
-                } elseif (is_bool($value)) {
-                    $fast .= "\x1f".$key.'=b'.($value ? '1' : '0');
-                } elseif ($value === null) {
-                    $fast .= "\x1f".$key.'=n';
-                } elseif (is_float($value)) {
-                    $fast .= "\x1f".$key.'=f'.$value;
-                } else {
-                    $allFlatScalars = false;
-
-                    break;
-                }
-            }
-
-            if ($allFlatScalars) {
-                return strlen($fast) <= 160 ? $fast : hash('xxh128', $fast);
-            }
-        }
-
-        foreach ($params as $value) {
-            if (! $this->isMemoizableValue($value)) {
-                return null;
-            }
-        }
-
-        return hash('xxh128', $component.'|'.$slotFingerprint.'|'.serialize($params));
+        return $this->memoStore->key($component, $params, $slotFingerprint);
     }
 
     public function memoHas(string $key): bool
     {
-        return array_key_exists($key, $this->memo);
+        return $this->memoStore->has($key);
     }
 
     public function memoGet(string $key): string
     {
-        return $this->memo[$key] ?? '';
+        return $this->memoStore->get($key);
     }
 
     public function memoPut(string $key, string $html): void
     {
-        if ($this->memoLimit <= 0) {
-            return;
-        }
-
-        if (count($this->memo) >= $this->memoLimit && ! array_key_exists($key, $this->memo)) {
-            return;
-        }
-
-        $this->memo[$key] = $html;
+        $this->memoStore->put($key, $html);
     }
 
     public function memoCount(): int
     {
-        return count($this->memo);
+        return $this->memoStore->count();
     }
 
     public function recordRender(string $name, string $strategy, float $ms, bool $memoHit = false): void
@@ -245,45 +371,23 @@ final class BladeRuntime
         $this->profiler?->record($name, $strategy, $ms, $memoHit);
     }
 
-    /**
-     * Reset all per-request state (called between Octane requests and tests).
-     *
-     * Keeps compiled file path mappings across non-debug Octane requests to
-     * avoid repeated realpath()/filemtime() syscalls per component render.
-     */
     public function flushState(): void
     {
+        $this->folding = false;
         $this->dataStack = [];
-        $this->memo = [];
+        $this->slotsStack = [];
+        $this->memoStore->flush();
 
         if ($this->app->hasDebugModeEnabled()) {
             $this->compiledPaths = [];
         }
 
         $this->profiler?->reset();
+        $this->traceRecorder?->reset();
     }
 
     public function clearCompiledPaths(): void
     {
         $this->compiledPaths = [];
-    }
-
-    private function isMemoizableValue(mixed $value): bool
-    {
-        if (is_scalar($value) || $value === null) {
-            return true;
-        }
-
-        if (is_array($value)) {
-            foreach ($value as $item) {
-                if (! $this->isMemoizableValue($item)) {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        return $value instanceof \BackedEnum || $value instanceof \UnitEnum;
     }
 }

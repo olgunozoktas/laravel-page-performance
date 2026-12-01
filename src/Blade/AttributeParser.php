@@ -20,6 +20,7 @@ final readonly class AttributeParser
         $length = strlen($template);
         $quote = null;
         $braceDepth = 0;
+        $parenDepth = 0;
 
         for ($i = $offset; $i < $length; $i++) {
             $ch = $template[$i];
@@ -40,6 +41,18 @@ final readonly class AttributeParser
 
             if ($ch === '"' || $ch === "'") {
                 $quote = $ch;
+
+                continue;
+            }
+
+            if ($ch === '(') {
+                $parenDepth++;
+
+                continue;
+            }
+
+            if ($ch === ')' && $parenDepth > 0) {
+                $parenDepth--;
 
                 continue;
             }
@@ -65,7 +78,7 @@ final readonly class AttributeParser
                 continue;
             }
 
-            if ($braceDepth === 0 && $ch === '>') {
+            if ($braceDepth === 0 && $parenDepth === 0 && $ch === '>') {
                 // Ensure `=>` or `->` inside unquoted expressions is not treated as tag close.
                 $prev = $i > $offset ? $template[$i - 1] : '';
 
@@ -140,9 +153,39 @@ final readonly class AttributeParser
                 break;
             }
 
+            if ($raw[$i] === '@' && preg_match('/\G@(class|style)\s*\(/', $raw, $directiveMatch, 0, $i) === 1) {
+                $openParen = $i + strlen($directiveMatch[0]) - 1;
+                $closeParen = self::findBalancedParen($raw, $openParen);
+
+                if ($closeParen === null) {
+                    $hasRawPhp = true;
+
+                    break;
+                }
+
+                $directiveName = $directiveMatch[1];
+                $innerExpr = trim(substr($raw, $openParen + 1, $closeParen - $openParen - 1));
+                $helper = $directiveName === 'class'
+                    ? '\\Illuminate\\Support\\Arr::toCssClasses'
+                    : '\\Illuminate\\Support\\Arr::toCssStyles';
+
+                $attrs[] = [
+                    'name' => $directiveName,
+                    'value' => $helper.'('.$innerExpr.')',
+                    'bound' => true,
+                    'short' => false,
+                    'boolean' => false,
+                    'rawAttr' => false,
+                ];
+
+                $i = $closeParen + 1;
+
+                continue;
+            }
+
             if ($raw[$i] === '@' && ! str_starts_with(substr($raw, $i), '@click') && ! str_starts_with(substr($raw, $i), '@submit') && ! str_starts_with(substr($raw, $i), '@keydown') && ! str_starts_with(substr($raw, $i), '@keyup') && ! str_starts_with(substr($raw, $i), '@change') && ! str_starts_with(substr($raw, $i), '@input')) {
-                // Blade directive such as @class(...) or @if(...) inside opening tag: fall back to standard Blade.
-                if (preg_match('/\G@(?:if|unless|isset|empty|auth|guest|foreach|for|class|style|checked|selected|disabled|readonly|required|php)\b/', $raw, $ignored, 0, $i) === 1) {
+                // Blade directive such as @if(...) inside opening tag: fall back to standard Blade.
+                if (preg_match('/\G@(?:if|unless|isset|empty|auth|guest|foreach|for|checked|selected|disabled|readonly|required|php)\b/', $raw, $ignored, 0, $i) === 1) {
                     $hasRawPhp = true;
 
                     break;
@@ -247,5 +290,48 @@ final readonly class AttributeParser
         }
 
         return [$attrs, $hasRawPhp];
+    }
+
+    private static function findBalancedParen(string $text, int $openIndex): ?int
+    {
+        $depth = 0;
+        $quote = null;
+        $length = strlen($text);
+
+        for ($i = $openIndex; $i < $length; $i++) {
+            $ch = $text[$i];
+
+            if ($quote !== null) {
+                if ($ch === '\\' && $i + 1 < $length) {
+                    $i++;
+
+                    continue;
+                }
+
+                if ($ch === $quote) {
+                    $quote = null;
+                }
+
+                continue;
+            }
+
+            if ($ch === "'" || $ch === '"') {
+                $quote = $ch;
+
+                continue;
+            }
+
+            if ($ch === '(') {
+                $depth++;
+            } elseif ($ch === ')') {
+                $depth--;
+
+                if ($depth === 0) {
+                    return $i;
+                }
+            }
+        }
+
+        return null;
     }
 }
