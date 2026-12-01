@@ -508,12 +508,26 @@ final readonly class PageReport
     public function toArray(): array
     {
         $blade = [];
+        $resources = [];
 
         foreach ($this->sorted() as $result) {
             $run = $result->representative();
 
-            if ($run instanceof RequestMeasurement && $run->bladeProfile !== []) {
-                $blade[$result->route->label()] = $run->bladeProfile;
+            if (! $run instanceof RequestMeasurement) {
+                continue;
+            }
+
+            $label = $result->route->label();
+
+            if ($run->bladeProfile !== []) {
+                $blade[$label] = $run->bladeProfile;
+            }
+
+            if ($run->cpuMs > 0.0 || $run->peakMemoryMb > 0.0) {
+                $resources[$label] = [
+                    'cpu_ms' => round($run->cpuMs, 2),
+                    'peak_memory_mb' => round($run->peakMemoryMb, 2),
+                ];
             }
         }
 
@@ -528,6 +542,7 @@ final readonly class PageReport
             'characteristics' => $this->characteristicRows(new EditorLink(null, '', false)),
             'finding_pages' => $this->findingPages(),
             'blade' => $blade,
+            'resources' => $resources,
             'skipped' => array_map(static fn (MeasurableRoute $r): array => ['route' => $r->name, 'reason' => $r->skipReason], $this->skipped),
         ];
     }

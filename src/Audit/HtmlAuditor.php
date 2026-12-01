@@ -19,6 +19,12 @@ final readonly class HtmlAuditor
 
     public const int MAX_HIGH_PRIORITY_RESOURCES = 2;
 
+    public const int INLINE_SVG_COUNT_THRESHOLD = 50;
+
+    public const int INLINE_SVG_BYTES_THRESHOLD = 20_480;
+
+    public const int INLINE_SCRIPT_BYTES_THRESHOLD = 32_768;
+
     /**
      * @param  array<string, bool>  $enabledChecks  optional per-check overrides (label => bool)
      */
@@ -156,6 +162,30 @@ final readonly class HtmlAuditor
                 sprintf('inline x-data attribute is %.1f KB (extract to Alpine.data() or reduce serialized payload)', $alpineBytes / 1_024),
                 false,
             );
+        }
+
+        if (self::enabled('inline-svg-bloat', $enabledChecks) && stripos($html, '<svg') !== false) {
+            [$svgCount, $svgBytes] = HtmlAssetMetrics::inlineSvgs($html);
+
+            if ($svgCount >= self::INLINE_SVG_COUNT_THRESHOLD && $svgBytes >= self::INLINE_SVG_BYTES_THRESHOLD) {
+                $findings[] = new HtmlFinding(
+                    'inline-svg-bloat',
+                    sprintf('%d inline <svg> tags totaling %.1f KB (deduplicate repeated icons with <symbol>/<use> sprite to cut HTML and DOM nodes)', $svgCount, $svgBytes / 1_024),
+                    false,
+                );
+            }
+        }
+
+        if (self::enabled('inline-script-heavy', $enabledChecks) && stripos($html, '<script') !== false) {
+            $scriptBytes = HtmlAssetMetrics::inlineScriptsBytes($html);
+
+            if ($scriptBytes >= self::INLINE_SCRIPT_BYTES_THRESHOLD) {
+                $findings[] = new HtmlFinding(
+                    'inline-script-heavy',
+                    sprintf('%.1f KB of inline <script> in HTML (move static JS to cacheable deferred assets)', $scriptBytes / 1_024),
+                    false,
+                );
+            }
         }
 
         return new HtmlAuditResult(

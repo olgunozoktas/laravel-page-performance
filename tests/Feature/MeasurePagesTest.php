@@ -291,7 +291,7 @@ it('reports a runaway page through the real command, not just the label rules', 
 
     // Past the 250 ms floor and far past 10x the median of three instant pages.
     Route::get('/rq-slow', function (): string {
-        usleep(400_000);
+        usleep(265_000);
 
         return 'slow';
     })->name('t.rq.slow');
@@ -309,7 +309,7 @@ it('leaves the other pages in that same run alone', function (): void {
     }
 
     Route::get('/rc-slow', function (): string {
-        usleep(400_000);
+        usleep(265_000);
 
         return 'slow';
     })->name('t.rc.slow');

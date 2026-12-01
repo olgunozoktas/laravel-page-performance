@@ -12,18 +12,39 @@ use Livewire\Blaze\Blaze;
  * Resolves a `<x-...>` tag name to an anonymous `.blade.php` component file
  * and determines which optimization strategy applies.
  */
-final readonly class ComponentResolver
+final class ComponentResolver
 {
+    /** @var array<string, ?string> */
+    private array $pathCache = [];
+
+    /** @var array<string, array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null> */
+    private array $strategyCache = [];
+
     public function __construct(
-        private LaravelBladeCompiler $blade,
-        private BladeConfig $config,
+        private readonly LaravelBladeCompiler $blade,
+        private readonly BladeConfig $config,
     ) {}
+
+    public function clearCache(): void
+    {
+        $this->pathCache = [];
+        $this->strategyCache = [];
+    }
 
     /**
      * Resolve an anonymous component tag name to an absolute `.blade.php` file,
      * or null when the component is class-based or does not exist.
      */
     public function resolvePath(string $name): ?string
+    {
+        if (array_key_exists($name, $this->pathCache)) {
+            return $this->pathCache[$name];
+        }
+
+        return $this->pathCache[$name] = $this->resolvePathUncached($name);
+    }
+
+    private function resolvePathUncached(string $name): ?string
     {
         if ($this->isClassComponent($name)) {
             return null;
@@ -79,12 +100,16 @@ final readonly class ComponentResolver
     /**
      * Decide the optimization strategy for a resolved anonymous component file.
      *
-     * @return array{compile: bool, memo: bool, fold: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null
+     * @return array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null
      */
     public function strategyFor(string $path): ?array
     {
+        if (array_key_exists($path, $this->strategyCache)) {
+            return $this->strategyCache[$path];
+        }
+
         if (! is_file($path)) {
-            return null;
+            return $this->strategyCache[$path] = null;
         }
 
         $source = (string) file_get_contents($path);
@@ -93,7 +118,7 @@ final readonly class ComponentResolver
 
         // Explicit exclusion always wins unless overridden by a file-level directive.
         if ($opt['compile'] === false) {
-            return null;
+            return $this->strategyCache[$path] = null;
         }
 
         // Coexistence with upstream livewire/blaze: if livewire/blaze is installed
@@ -105,11 +130,11 @@ final readonly class ComponentResolver
             && ! preg_match('/(?<![\w@])@perf\b/', DirectiveParser::stripNonDirectiveRegions($source))
             && ! $this->config->shouldCompile($path)
         ) {
-            return null;
+            return $this->strategyCache[$path] = null;
         }
 
         if (! FoldSafetyChecker::isSafeToCompile($source)) {
-            return null;
+            return $this->strategyCache[$path] = null;
         }
 
         $configuredCompile = $this->config->shouldCompile($path);
@@ -126,16 +151,27 @@ final readonly class ComponentResolver
             : $configuredCompile;
 
         if (! $shouldCompile) {
-            return null;
+            return $this->strategyCache[$path] = null;
         }
 
         $shouldMemo = $opt['memo'] ?? $configuredMemo;
         $shouldFold = $opt['fold'] ?? $configuredFold;
+        $isLeaf = ! str_contains($source, '<x-')
+            && ! str_contains($source, '@include')
+            && ! str_contains($source, 'view(')
+            && ! str_contains($source, '<livewire:')
+            && ! str_contains($source, '@livewire');
+        $usesThis = str_contains($source, '$this')
+            || str_contains($source, '@entangle')
+            || str_contains($source, '@script')
+            || str_contains($source, '@assets');
 
-        return [
+        return $this->strategyCache[$path] = [
             'compile' => true,
             'memo' => $shouldMemo,
             'fold' => $shouldFold,
+            'isLeaf' => $isLeaf,
+            'usesThis' => $usesThis,
             'safe' => $opt['safe'],
             'unsafe' => $opt['unsafe'],
             'source' => $source,

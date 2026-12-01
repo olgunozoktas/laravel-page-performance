@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 use Olgun\PagePerformance\Blade\BladeRuntime;
+use Olgun\PagePerformance\Blade\BladeWhitespaceCompactor;
+use Olgun\PagePerformance\Blade\BladeWrapper;
 use Olgun\PagePerformance\Blade\FoldSafetyChecker;
 use Olgun\PagePerformance\Blade\UnsafeFoldException;
 use Olgun\PagePerformance\PagePerformance;
@@ -239,4 +241,88 @@ BLADE);
 
     expect($html)->toContain('data-app="Alpha"')
         ->and($html)->toContain('data-label="Default"');
+});
+
+it('compacts structural HTML whitespace at compile time while preserving pre, script, inline spacing, and Livewire markers', function (): void {
+    $raw = <<<'HTML'
+<div>
+    <!-- remove this comment -->
+    <!--[if BLOCK]><![endif]-->
+    <section>
+        <p><a href="/a">One</a> <a href="/b">Two</a></p>
+        <pre>
+    keep   spaces
+        </pre>
+        <script>
+            const a = "  keep  ";
+        </script>
+    </section>
+</div>
+HTML;
+
+    $compacted = BladeWhitespaceCompactor::compact($raw);
+
+    expect($compacted)->not->toContain('remove this comment')
+        ->and($compacted)->toContain('<!--[if BLOCK]><![endif]-->')
+        ->and($compacted)->toContain('<a href="/a">One</a> <a href="/b">Two</a>')
+        ->and($compacted)->toContain("    keep   spaces\n")
+        ->and($compacted)->toContain('const a = "  keep  ";')
+        ->and($compacted)->toContain('<div><!--[if BLOCK]><![endif]--><section><p>')
+        ->and(strlen($compacted))->toBeLessThan(strlen($raw));
+});
+
+it('omits runtime ob_start and pushData on lean static leaf components and records resources in perf:pages --json', function (): void {
+    PagePerformance::optimize()->in($this->compDir);
+
+    File::put($this->compDir.'/lean-dot.blade.php', <<<'BLADE'
+@props(['label' => 'OK'])
+<span class="dot">{{ $label }}</span>
+BLADE);
+
+    $compiled = Blade::compileString('<x-perf::lean-dot label="Live" />');
+    expect($compiled)->toContain('__perfRt')
+        ->and($compiled)->not->toContain('pushData(')
+        ->and($compiled)->not->toContain('popData(');
+
+    $wrapper = new BladeWrapper(app('blade.compiler'));
+    $wrapped = $wrapper->wrap(File::get($this->compDir.'/lean-dot.blade.php'), $this->compDir.'/lean-dot.blade.php');
+    expect($wrapped)->not->toContain('ob_start()')
+        ->and($wrapped)->not->toContain('BladeAttributeBag')
+        ->and($wrapped)->not->toContain('ComponentSlot');
+
+    expect(Blade::render('<x-perf::lean-dot label="Live" />'))->toBe('<span class="dot">Live</span>');
+
+    Route::get('/blade-resources', fn (): string => Blade::render('<x-perf::lean-dot label="Fast" />'))->name('t.blade.resources');
+    config()->set('page-performance.include', ['t.blade.']);
+
+    expect(Artisan::call('perf:pages', ['--only' => 't.blade.resources', '--repeat' => 1, '--json' => true]))->toBe(0);
+    /** @var array<string, mixed> $json */
+    $json = json_decode(Artisan::output(), true, 16, JSON_THROW_ON_ERROR);
+    expect($json['resources']['t.blade.resources'] ?? [])->toHaveKeys(['cpu_ms', 'peak_memory_mb'])
+        ->and($json['resources']['t.blade.resources']['peak_memory_mb'] ?? 0)->toBeGreaterThan(0);
+});
+
+it('strips leading comment-only PHP tags to avoid ob_start and keeps fast memoKey type-safe across flushState', function (): void {
+    $path = $this->compDir.'/comment-prefixed.blade.php';
+    File::put($path, "<?php # [Marker]:{v1} ?>\n<span>Static</span>");
+
+    $wrapper = new BladeWrapper(app('blade.compiler'));
+    $wrapped = $wrapper->wrap(File::get($path), $path);
+    expect($wrapped)->not->toContain('ob_start()');
+
+    $rt = BladeRuntime::instance();
+    expect($rt->memoKey('badge', ['v' => 1], ''))->not->toBe($rt->memoKey('badge', ['v' => '1'], ''))
+        ->and($rt->memoKey('badge', ['v' => true], ''))->not->toBe($rt->memoKey('badge', ['v' => 1], ''))
+        ->and($rt->memoKey('badge', ['v' => null], ''))->not->toBe($rt->memoKey('badge', ['v' => ''], ''));
+
+    config()->set('app.debug', false);
+    $compiled = $rt->compileFunction($path);
+    $rt->flushState();
+    $ref = new ReflectionProperty($rt, 'compiledPaths');
+    expect($ref->getValue($rt))->toHaveKey($path)
+        ->and($compiled)->toBeString();
+
+    config()->set('app.debug', true);
+    $rt->flushState();
+    expect($ref->getValue($rt))->toBeEmpty();
 });

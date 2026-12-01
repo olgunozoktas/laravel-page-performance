@@ -17,6 +17,13 @@ final class BladeConfig
 
     private bool $autoVendorAnonymous = false;
 
+    private bool $minifyWhitespace = false;
+
+    private int $revision = 0;
+
+    /** @var array<string, string> */
+    private array $normalizedCache = [];
+
     public function in(string $path, bool $compile = true, bool $memo = false, bool $fold = false): self
     {
         $normalized = $this->normalize($path);
@@ -30,6 +37,7 @@ final class BladeConfig
             'memo' => $memo,
             'fold' => $fold,
         ];
+        $this->revision++;
 
         return $this;
     }
@@ -42,6 +50,7 @@ final class BladeConfig
     public function includeVendorAnonymous(bool $enabled = true): self
     {
         $this->autoVendorAnonymous = $enabled;
+        $this->revision++;
 
         return $this;
     }
@@ -49,6 +58,29 @@ final class BladeConfig
     public function includesVendorAnonymous(): bool
     {
         return $this->autoVendorAnonymous;
+    }
+
+    /**
+     * Enable compile-time structural HTML whitespace compaction for optimized
+     * views and components (zero runtime cost; preserves <pre>, <code>,
+     * <textarea>, <script>, <style>, and inline spacing).
+     */
+    public function minifyWhitespace(bool $enabled = true): self
+    {
+        $this->minifyWhitespace = $enabled;
+        $this->revision++;
+
+        return $this;
+    }
+
+    public function shouldMinifyWhitespace(): bool
+    {
+        return $this->minifyWhitespace;
+    }
+
+    public function revision(): int
+    {
+        return $this->revision;
     }
 
     public function hasRules(): bool
@@ -92,6 +124,9 @@ final class BladeConfig
     {
         $this->rules = [];
         $this->autoVendorAnonymous = false;
+        $this->minifyWhitespace = false;
+        $this->normalizedCache = [];
+        $this->revision++;
 
         return $this;
     }
@@ -139,8 +174,12 @@ final class BladeConfig
             return '';
         }
 
+        if (isset($this->normalizedCache[$path])) {
+            return $this->normalizedCache[$path];
+        }
+
         $real = realpath($path);
 
-        return $real !== false ? $real : rtrim($path, DIRECTORY_SEPARATOR);
+        return $this->normalizedCache[$path] = ($real !== false ? $real : rtrim($path, DIRECTORY_SEPARATOR));
     }
 }

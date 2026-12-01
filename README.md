@@ -67,7 +67,8 @@ PagePerformance::optimize()
     ->in(resource_path('views/components'))
     ->in(resource_path('views/components/icons'), memo: true)
     ->in(resource_path('views/components/static'), fold: true)
-    ->includeVendorAnonymous();
+    ->includeVendorAnonymous()
+    ->minifyWhitespace(true); // optional compile-time structural HTML compaction (zero runtime CPU)
 ```
 
 Or annotate individual anonymous Blade templates with `@perf(...)` (or `@blaze(...)` for full directive compatibility):
@@ -191,7 +192,7 @@ Every label has a stated rule, so it can be argued with.
 | `unbudgeted` | no budget and no stated reason for not having one |
 | `missing-html-lang` · `missing-title` · `missing-meta-description` · `missing-h1` · `multiple-h1` · `image-missing-alt` | SEO defects detected on full HTML documents (`<html`) |
 | `render-blocking-script` · `font-preload-no-crossorigin` · `image-missing-dimensions` · `lcp-lazy-conflict` · `excess-high-priority` · `duplicate-alpine` | Core Web Vitals (LCP, CLS, INP) and asset defects detected on full HTML documents |
-| `missing-canonical` · `large-dom` · `alpine-data-heavy` | HTML characteristics (reported in Characteristics, never in Defects) |
+| `missing-canonical` · `large-dom` · `alpine-data-heavy` · `inline-svg-bloat` · `inline-script-heavy` | HTML characteristics (reported in Characteristics, never in Defects) |
 | `ok` | none of the above — **printed with its numbers**, because a healthy row and an unmeasured row must not look the same |
 
 ## Defects and characteristics are separate, and only one of them should reach zero

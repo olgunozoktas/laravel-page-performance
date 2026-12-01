@@ -22,6 +22,14 @@ final class BladeCompiler
 
     private bool $strictFold = false;
 
+    private ?ComponentResolver $resolver = null;
+
+    private ?BladeFolder $folder = null;
+
+    private int $resolverRevision = -1;
+
+    private bool $folderStrictMode = false;
+
     public function __construct(
         private readonly LaravelBladeCompiler $blade,
         private readonly BladeConfig $config,
@@ -48,16 +56,43 @@ final class BladeCompiler
         $this->strictFold = $strict;
     }
 
+    public function resetCaches(): void
+    {
+        $this->resolver?->clearCache();
+        $this->resolver = null;
+        $this->folder = null;
+        $this->resolverRevision = -1;
+    }
+
     public function compile(string $template): string
     {
-        if (! $this->enabled || ! str_contains($template, '<x-')) {
+        if (! $this->enabled) {
             return $template;
         }
 
-        $resolver = new ComponentResolver($this->blade, $this->config);
-        $folder = new BladeFolder($this->blade, $this->runtime, $this->strictFold);
+        $result = $template;
 
-        return $this->transform($template, $resolver, $folder, 0);
+        if (str_contains($result, '<x-')) {
+            $revision = $this->config->revision();
+
+            if ($this->resolver === null || $this->resolverRevision !== $revision) {
+                $this->resolver = new ComponentResolver($this->blade, $this->config);
+                $this->resolverRevision = $revision;
+            }
+
+            if ($this->folder === null || $this->folderStrictMode !== $this->strictFold) {
+                $this->folder = new BladeFolder($this->blade, $this->runtime, $this->strictFold);
+                $this->folderStrictMode = $this->strictFold;
+            }
+
+            $result = $this->transform($result, $this->resolver, $this->folder, 0);
+        }
+
+        if ($this->config->shouldMinifyWhitespace()) {
+            $result = BladeWhitespaceCompactor::compact($result);
+        }
+
+        return $result;
     }
 
     private function transform(string $template, ComponentResolver $resolver, BladeFolder $folder, int $depth): string
@@ -135,11 +170,11 @@ final class BladeCompiler
 
         // Strategy 2: Bounded request memoization (self-closing OR static-slot components).
         if ($strategy['memo'] && ($compiledTag->selfClosing || $compiledTag->hasStaticSlotsOnly())) {
-            return $this->emitMemoizedCall($compiledTag, $path);
+            return $this->emitMemoizedCall($compiledTag, $path, $strategy['isLeaf'], $strategy['usesThis']);
         }
 
         // Strategy 3: Direct compiled PHP function invocation.
-        return $this->emitFunctionCall($compiledTag, $path, 'compiled');
+        return $this->emitFunctionCall($compiledTag, $path, 'compiled', $strategy['isLeaf'], $strategy['usesThis']);
     }
 
     private function compileNestedSlots(ComponentTag $tag, ComponentResolver $resolver, BladeFolder $folder, int $depth): ComponentTag
@@ -170,14 +205,14 @@ final class BladeCompiler
         );
     }
 
-    private function emitMemoizedCall(ComponentTag $tag, string $path): string
+    private function emitMemoizedCall(ComponentTag $tag, string $path, bool $isLeaf = false, bool $usesThis = true): string
     {
         $attrPhp = $this->compileAttributeArrayPhp($tag->attributes);
         $slotFingerprint = $tag->selfClosing
             ? ''
             : hash('xxh128', $tag->defaultSlot.'|'.serialize($tag->namedSlots));
 
-        $innerCall = $this->emitFunctionCall($tag, $path, 'memoized');
+        $innerCall = $this->emitFunctionCall($tag, $path, 'memoized', $isLeaf, $usesThis);
         $nameExport = var_export($tag->name, true);
         $slotFpExport = var_export($slotFingerprint, true);
 
@@ -195,7 +230,7 @@ final class BladeCompiler
         ]);
     }
 
-    private function emitFunctionCall(ComponentTag $tag, string $path, string $strategyName): string
+    private function emitFunctionCall(ComponentTag $tag, string $path, string $strategyName, bool $isLeaf = false, bool $usesThis = true): string
     {
         $fn = BladeWrapper::functionName($path);
         $hash = substr($fn, strlen('perf_blade_'));
@@ -203,6 +238,7 @@ final class BladeCompiler
         $nameExport = var_export($tag->name, true);
         $strategyExport = var_export($strategyName, true);
         $attrPhp = $this->compileAttributeArrayPhp($tag->attributes);
+        $thisExpr = $usesThis ? '$__this ?? (isset($this) ? $this : null)' : 'null';
 
         $slotsVar = '$__perfSlots_'.$hash;
         $slotsStackVar = '$__perfSlotsStack_'.$hash;
@@ -217,9 +253,15 @@ final class BladeCompiler
         );
 
         if ($tag->selfClosing) {
-            $parts[] = sprintf('$__perfAttrs = %s; $__perfRt->pushData($__perfAttrs); ', $attrPhp);
             $parts[] = '$__perfT0 = $__perfRt->profiler() !== null ? hrtime(true) : 0; ';
-            $parts[] = sprintf('try { %s($__perfRt, [], $__perfAttrs, [], $__this ?? (isset($this) ? $this : null)); } finally { $__perfRt->popData(); } ', $fn);
+
+            if ($isLeaf) {
+                $parts[] = sprintf('%s($__perfRt, [], %s, [], %s); ', $fn, $attrPhp, $thisExpr);
+            } else {
+                $parts[] = sprintf('$__perfAttrs = %s; $__perfRt->pushData($__perfAttrs); ', $attrPhp);
+                $parts[] = sprintf('try { %s($__perfRt, [], $__perfAttrs, [], %s); } finally { $__perfRt->popData(); } ', $fn, $thisExpr);
+            }
+
             $parts[] = sprintf(
                 'if ($__perfT0 !== 0) { $__perfRt->recordRender(%s, %s, (hrtime(true) - $__perfT0) / 1e6); } ?>',
                 $nameExport,
@@ -291,82 +333,6 @@ final class BladeCompiler
      */
     private function compileAttributeArrayPhp(array $attributes): string
     {
-        if ($attributes === []) {
-            return '[]';
-        }
-
-        $entries = [];
-        $hasMerge = false;
-
-        foreach ($attributes as $attr) {
-            if ($attr['rawAttr']) {
-                $hasMerge = true;
-                $entries[] = sprintf('($attributes instanceof \\Illuminate\\View\\ComponentAttributeBag ? $attributes->getAttributes() : [])');
-
-                continue;
-            }
-
-            $key = var_export($attr['name'], true);
-
-            if ($attr['boolean']) {
-                $valPhp = 'true';
-            } elseif ($attr['bound'] || $attr['short']) {
-                $valPhp = $attr['value'];
-            } else {
-                $valPhp = $this->compileInterpolatedStringPhp($attr['value']);
-            }
-
-            if ($hasMerge) {
-                $entries[] = sprintf('[%s => %s]', $key, $valPhp);
-            } else {
-                $entries[] = sprintf('%s => %s', $key, $valPhp);
-            }
-        }
-
-        if ($hasMerge) {
-            $normalized = [];
-
-            foreach ($entries as $entry) {
-                $normalized[] = str_starts_with($entry, '[') || str_starts_with($entry, '(')
-                    ? $entry
-                    : '['.$entry.']';
-            }
-
-            return 'array_merge('.implode(', ', $normalized).')';
-        }
-
-        return '['.implode(', ', $entries).']';
-    }
-
-    /**
-     * Compile a string attribute value that may contain `{{ $expr }}` or `{!! $expr !!}`.
-     */
-    private function compileInterpolatedStringPhp(string $value): string
-    {
-        if (! str_contains($value, '{{') && ! str_contains($value, '{!!')) {
-            return var_export($value, true);
-        }
-
-        $parts = preg_split('/(\{\{.*?\}\}|\{!!.*?!!\})/s', $value, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
-
-        if ($parts === false) {
-            return var_export($value, true);
-        }
-
-        $exprs = [];
-
-        foreach ($parts as $part) {
-            if (str_starts_with($part, '{{') && str_ends_with($part, '}}')) {
-                $inner = trim(substr($part, 2, -2));
-                $exprs[] = 'e('.$inner.')';
-            } elseif (str_starts_with($part, '{!!') && str_ends_with($part, '!!}')) {
-                $inner = trim(substr($part, 3, -3));
-                $exprs[] = '(string) ('.$inner.')';
-            } else {
-                $exprs[] = var_export($part, true);
-            }
-        }
-
-        return implode(' . ', $exprs);
+        return AttributePhpEmitter::compile($attributes);
     }
 }
