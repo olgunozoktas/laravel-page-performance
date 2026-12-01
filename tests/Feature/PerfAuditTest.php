@@ -188,3 +188,51 @@ it('falls back transparently to pure PHP when the Rust binary is absent', functi
     expect($bridge->available())->toBeFalse()
         ->and($result['engine'])->toBe('php');
 });
+
+it('matches exact PHP and Rust parity on commented @props, app default values, and inline slotted components', function (): void {
+    File::put($this->fixtureDir.'/resources/views/components/app-with-comment.blade.php', <<<'BLADE'
+@props([
+    'app',
+    // The page's state (never breaks paren matching)
+    'title' => 'Item',
+])
+<div>{{ $app['name'] }}</div>
+BLADE);
+
+    File::put($this->fixtureDir.'/resources/views/components/noun-default-app.blade.php', <<<'BLADE'
+@props(['noun' => 'app', 'title' => 'Item'])
+<span>{{ $noun }}</span>
+BLADE);
+
+    File::put($this->fixtureDir.'/resources/views/slotted-loop.blade.php', <<<'BLADE'
+@foreach ($rows as $row)
+    <div wire:key="row-{{ $row->id }}">
+        <x-slot:badge><x-admin.badge>OK</x-admin.badge></x-slot:badge>
+    </div>
+@endforeach
+BLADE);
+
+    $phpResult = (new CodeAuditor)->scan($this->fixtureDir);
+    $phpTuples = array_map(
+        static fn ($f): string => $f->rule.'|'.$f->file.'|'.$f->line,
+        $phpResult['findings'],
+    );
+    sort($phpTuples);
+
+    expect($phpTuples)->toContain('blade-app-prop|resources/views/components/app-with-comment.blade.php|1')
+        ->and($phpTuples)->toContain('blade-component-in-loop|resources/views/slotted-loop.blade.php|3')
+        ->and($phpTuples)->not->toContain('blade-app-prop|resources/views/components/noun-default-app.blade.php|1');
+
+    $bridge = RustAuditorBridge::fromConfig();
+
+    if ($bridge->available()) {
+        $rustResult = $bridge->scan($this->fixtureDir, engine: 'rust');
+        $rustTuples = array_map(
+            static fn ($f): string => $f->rule.'|'.$f->file.'|'.$f->line,
+            $rustResult['findings'],
+        );
+        sort($rustTuples);
+
+        expect($rustTuples)->toBe($phpTuples);
+    }
+});

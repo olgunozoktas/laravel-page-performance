@@ -208,6 +208,10 @@ final readonly class BladeWrapper
             $lines[] = 'if (! isset($_instance)) { $_instance = $__livewire ?? null; }';
         }
 
+        if (str_contains($compiled, '$__blaze')) {
+            $lines[] = "if (! isset(\$__blaze)) { \$__blaze = \$__env->shared('__blaze') ?? (class_exists('Livewire\\\\Blaze\\\\Runtime\\\\BlazeRuntime') && \$__perfBlade->app()->bound('Livewire\\\\Blaze\\\\Runtime\\\\BlazeRuntime') ? \$__perfBlade->app()->make('Livewire\\\\Blaze\\\\Runtime\\\\BlazeRuntime') : null); }";
+        }
+
         return $lines === [] ? '' : implode("\n", $lines)."\n";
     }
 

@@ -182,6 +182,7 @@ final readonly class DirectiveParser
 
         for ($i = $openIndex; $i < $length; $i++) {
             $ch = $text[$i];
+            $next = $i + 1 < $length ? $text[$i + 1] : '';
 
             if ($quote !== null) {
                 if ($escaped) {
@@ -199,6 +200,27 @@ final readonly class DirectiveParser
                 if ($ch === $quote) {
                     $quote = null;
                 }
+
+                continue;
+            }
+
+            if ($ch === '/' && $next === '/') {
+                $nl = strpos($text, "\n", $i + 2);
+                $i = $nl === false ? $length : $nl;
+
+                continue;
+            }
+
+            if ($ch === '#' && $next !== '[') {
+                $nl = strpos($text, "\n", $i + 1);
+                $i = $nl === false ? $length : $nl;
+
+                continue;
+            }
+
+            if ($ch === '/' && $next === '*') {
+                $end = strpos($text, '*/', $i + 2);
+                $i = $end === false ? $length : $end + 1;
 
                 continue;
             }

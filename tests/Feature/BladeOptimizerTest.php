@@ -224,3 +224,19 @@ BLADE);
     expect($json['blade']['t.blade.profiled']['renders'] ?? 0)->toBe(4)
         ->and($json['blade']['t.blade.profiled']['memo_hits'] ?? 0)->toBe(3);
 });
+
+it('extracts props safely when @props contains PHP comments with apostrophes and parentheses', function (): void {
+    File::put($this->compDir.'/commented-app-card.blade.php', <<<'BLADE'
+@props([
+    'app',
+    // The page's upvote state (AppVotes::stateFor); null hides the button.
+    'label' => 'Default',
+])
+<div data-app="{{ $app['name'] }}" data-label="{{ $label }}"></div>
+BLADE);
+
+    $html = Blade::render('<x-perf::commented-app-card :app="$item" />', ['item' => ['name' => 'Alpha']]);
+
+    expect($html)->toContain('data-app="Alpha"')
+        ->and($html)->toContain('data-label="Default"');
+});

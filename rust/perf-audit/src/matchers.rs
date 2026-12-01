@@ -32,11 +32,84 @@ pub fn strip_unblaze_and_comments(source: &str) -> String {
 }
 
 pub fn has_app_prop(source: &str) -> bool {
-    if let Some(idx) = source.find("@props(") {
-        let slice = &source[idx..];
-        if let Some(end) = slice.find(')') {
-            let body = &slice[..end];
-            return body.contains("'app'") || body.contains("\"app\"");
+    let Some(idx) = source.find("@props") else {
+        return false;
+    };
+    let rest = &source[idx + "@props".len()..];
+    let Some(open) = rest.find('(') else {
+        return false;
+    };
+    let slice = &rest[open + 1..];
+    let mut depth = 1usize;
+    let mut end = slice.len();
+    let bytes = slice.as_bytes();
+    let mut i = 0;
+    let mut quote: Option<u8> = None;
+    let mut cleaned = String::with_capacity(256);
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        let next = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+        if let Some(q) = quote {
+            cleaned.push(b as char);
+            if b == b'\\' && i + 1 < bytes.len() {
+                cleaned.push(next as char);
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'/' && next == b'/' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && next == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            quote = Some(b);
+            cleaned.push(b as char);
+            i += 1;
+            continue;
+        }
+        if b == b'(' {
+            depth += 1;
+        } else if b == b')' {
+            depth -= 1;
+            if depth == 0 {
+                end = i;
+                break;
+            }
+        }
+        cleaned.push(b as char);
+        i += 1;
+    }
+
+    if end == slice.len() && depth != 0 {
+        return false;
+    }
+
+    let trimmed = cleaned.trim();
+    let inner = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+
+    for item in inner.split(',') {
+        let key_part = item.split("=>").next().unwrap_or("").trim();
+        if key_part == "'app'" || key_part == "\"app\"" {
+            return true;
         }
     }
     false
@@ -53,17 +126,19 @@ pub fn has_aware_in_comment(lines: &[&str]) -> bool {
 }
 
 pub fn extract_x_component_name(line: &str) -> Option<&str> {
-    let idx = line.find("<x-")?;
-    let rest = &line[idx + 3..];
-    let end = rest
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-' || c == ':'))
-        .unwrap_or(rest.len());
-    let name = &rest[..end];
-    if name.is_empty() || name == "slot" || name.starts_with("slot:") {
-        None
-    } else {
-        Some(name)
+    let mut rest = line;
+    while let Some(idx) = rest.find("<x-") {
+        let after = &rest[idx + 3..];
+        let end = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-' || c == ':'))
+            .unwrap_or(after.len());
+        let name = &after[..end];
+        if !name.is_empty() && name != "slot" && !name.starts_with("slot:") {
+            return Some(name);
+        }
+        rest = &after[end..];
     }
+    None
 }
 
 pub fn parse_public_property(line: &str) -> Option<(&str, bool)> {
