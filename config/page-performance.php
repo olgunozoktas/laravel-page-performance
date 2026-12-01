@@ -143,11 +143,25 @@ return [
         'auto_vendor_anonymous' => false,
         'minify_whitespace' => false,
         'auto_safe_fold' => false,
+        'promote_static_memo_to_fold' => false,
+        'persistent_memo' => false,
+        'persistent_memo_limit' => 1_024,
+        'bundle_path' => base_path('bootstrap/cache/perf-blade-bundle.php'),
+        'load_bundle_in_debug' => false,
         'watch_folded' => null,
         'debug' => env('PAGE_PERFORMANCE_DEBUG', false),
         'memo_limit' => 2_048,
         'strict_fold' => false,
         'paths' => [],
+    ],
+
+    /*
+     * Opt-in repeated inline SVG sprite deduplication middleware settings
+     * (`Olgun\PagePerformance\Http\Middleware\DeduplicateSvgIcons`).
+     */
+    'svg_sprite' => [
+        'min_bytes' => 100,
+        'min_occurrences' => 2,
     ],
 
     /*

@@ -17,7 +17,7 @@ final class ComponentResolver
     /** @var array<string, ?string> */
     private array $pathCache = [];
 
-    /** @var array<string, array{mtime: int, strategy: array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null}> */
+    /** @var array<string, array{mtime: int, strategy: array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, isPure: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null}> */
     private array $strategyCache = [];
 
     public function __construct(
@@ -149,7 +149,7 @@ final class ComponentResolver
     /**
      * Decide the optimization strategy for a resolved anonymous component file.
      *
-     * @return array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null
+     * @return array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, isPure: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null
      */
     public function strategyFor(string $path): ?array
     {
@@ -234,6 +234,7 @@ final class ComponentResolver
             'fold' => $shouldFold,
             'isLeaf' => $isLeaf,
             'usesThis' => $usesThis,
+            'isPure' => FoldSafetyChecker::isSafeToFold($source) && $parsed->aware === [],
             'safe' => $opt['safe'],
             'unsafe' => $opt['unsafe'],
             'source' => $source,

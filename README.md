@@ -64,13 +64,31 @@ Register component directories in `AppServiceProvider::boot()` (or in `config/pa
 use Olgun\PagePerformance\PagePerformance;
 
 PagePerformance::optimize()
-    ->autoSafeFold(true)        // auto-detect echo-only @props safe for dynamic compile-time folding
-    ->minifyWhitespace(true)    // compile-time structural HTML compaction (zero runtime CPU)
+    ->autoSafeFold(true)            // auto-detect echo-only @props safe for dynamic compile-time folding
+    ->promoteStaticMemoToFold(true) // optional: auto-fold 100%-static calls of pure memo components (0 ms)
+    ->persistentMemo(true)          // optional: locale-isolated cross-request worker memo for Octane/FrankenPHP
+    ->minifyWhitespace(true)        // compile-time structural HTML compaction (zero runtime CPU)
     ->in(resource_path('views/components'))
     ->in(resource_path('views/components/icons'), memo: true)
     ->in(resource_path('views/components/static'), fold: true)
     ->includeVendorAnonymous();
 ```
+
+### Single-file OPcache component bundle (`perf:blade:warm`)
+
+Precompile every configured anonymous Blade component into one OPcache-preloadable PHP file (`bootstrap/cache/perf-blade-bundle.php`) so cold workers skip per-component `compileFunction()`, `realpath()`, `filemtime()`, and `require_once` calls:
+
+```bash
+php artisan perf:blade:warm                 # build bootstrap/cache/perf-blade-bundle.php
+php artisan perf:blade:warm --include-vendor
+php artisan perf:blade:warm --clear         # remove the precompiled bundle
+```
+
+In production (`app.debug === false`), `BladeRuntime` loads the bundle once at boot automatically. Components with conflicting `use` aliases are skipped safely and fall back to their isolated `perf-blade/<hash>.php` file. Non-recursive component call sites automatically elide stack save/restore variables for smaller compiled views.
+
+### Automatic inline SVG sprite deduplication (`DeduplicateSvgIcons`)
+
+Attach `Olgun\PagePerformance\Http\Middleware\DeduplicateSvgIcons` on HTML routes (or call `SvgSpriteDeduplicator::deduplicate($html)` directly) to hoist repeated identical `<svg>` icons into one hidden `<defs><symbol>` sprite before `</body>` and rewrite duplicates to `<use href="#pp-svg-..." />`. Skips `<svg data-no-sprite>`, gradients, clip paths, masks, filters, inner IDs, and Alpine/Livewire SVG bindings automatically.
 
 ### Dynamic pass-through folding & auto-safe prop inference
 
@@ -86,10 +104,21 @@ Compile-time folding works even when components receive **dynamic pass-through a
 Scan your anonymous Blade components and generate an optimal `PagePerformance::optimize()` configuration automatically:
 
 ```bash
-php artisan perf:blade-plan                 # classify fold / memo / compile / exclude per directory
+php artisan perf:blade-plan                 # classify fold / memo / compile / exclude (auto-uses Rust when built)
 php artisan perf:blade-plan --detail        # inspect auto-detected safe props and reasons per component
 php artisan perf:blade-plan --include-vendor
+php artisan perf:blade-plan --engine=php    # force pure PHP (default: auto)
 php artisan perf:blade-plan --json
+```
+
+### Livewire snapshot property breakdown & CI regression gate (`perf:pages`)
+
+Inspect which public Livewire properties bloat each snapshot (recording **property names and byte lengths only — never values**), or gate CI builds against deterministic counters (`queries`, `duplicates`, `n_plus_one`, `html_defects`, `blade_unoptimized`, `wire_bytes`, `snapshot_bytes` — never flaky milliseconds):
+
+```bash
+php artisan perf:pages --snapshot-breakdown
+php artisan perf:pages --save-baseline=perf-baseline.json
+php artisan perf:pages --compare=perf-baseline.json --byte-tolerance=5
 ```
 
 ### Unified Blade + SQL + Memory Flame-Chart Profiler (`perf:trace:*`)
@@ -177,23 +206,24 @@ Use `AddPerformanceHints::class.':public,60'` to attach `Cache-Control: public, 
 
 ## Static code auditor (`perf:audit`)
 
-Scan Blade views and PHP classes for 16 deterministic Blade, Livewire, Alpine, and Core Web Vitals anti-patterns before opening a browser:
+Scan Blade views and PHP classes for **22 deterministic Blade, Livewire, Alpine, and Core Web Vitals anti-patterns** (including unkeyed Livewire loops, `::all()`/`->get()` Livewire property bloat, queries in `render()`, unthrottled Alpine `@scroll`/`@resize`, inline `<svg>` in loops, and conditional `<x-slot>` fold blockers) before opening a browser:
 
 ```bash
 php artisan perf:audit                     # scan app/ and resources/views/
+php artisan perf:audit --changed           # audit only git-modified/untracked PHP & Blade files
 php artisan perf:audit resources/views     # scan a specific path
 php artisan perf:audit --category=livewire # filter: blade | livewire | alpine | cwv
 php artisan perf:audit --json              # machine-readable output
 php artisan perf:audit --engine=php        # force pure PHP scanner (default: auto)
 ```
 
-`perf:audit` runs in pure PHP with zero extra packages. For very large repositories, you can optionally compile the bundled zero-dependency multi-core Rust scanner:
+`perf:audit` and `perf:blade-plan` run in pure PHP with zero extra packages. For very large repositories, compile the bundled zero-dependency multi-core Rust binary (or download prebuilt macOS/Linux binaries attached to GitHub Releases):
 
 ```bash
 bash vendor/olgunozoktas/laravel-page-performance/bin/build-rust.sh
 ```
 
-When the binary is present (or configured via `PAGE_PERFORMANCE_RUST_BIN`), `perf:audit` uses it automatically and falls back transparently to pure PHP if absent. Measured on a 3,175-file Laravel + Livewire application (2026-12-01): pure PHP scanned all 3,175 files in `872.85 ms`, and the optional Rust CLI scanned the same tree in `42.11 ms` (**20.7x faster**).
+When the binary is present (or configured via `PAGE_PERFORMANCE_RUST_BIN`), both `perf:audit` and `perf:blade-plan` use it automatically (`AtomicUsize` work-stealing + buffered stdout) and fall back transparently to pure PHP if absent. Measured on a 3,178-file / 628-component Laravel + Livewire application (2026-12-01): pure PHP audited all 3,178 files across 22 rules in `262.46 ms` vs Rust in **`27.54 ms`** (`9.5x` faster, 100% parity across all 1,785 findings), and planned all 628 components in `185.36 ms` (PHP) vs **`12.28 ms`** (Rust, **`15.1x` faster**, 0 diffs).
 
 ## What it measures
 

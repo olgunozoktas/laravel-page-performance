@@ -14,6 +14,7 @@ use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
 use Illuminate\View\Engines\CompilerEngine;
 use Illuminate\View\Factory as ViewFactory;
 use Illuminate\View\View as IlluminateView;
+use Olgun\PagePerformance\Blade\BladeBundleCompiler;
 use Olgun\PagePerformance\Blade\BladeCompiler;
 use Olgun\PagePerformance\Blade\BladeConfig;
 use Olgun\PagePerformance\Blade\BladeRuntime;
@@ -27,6 +28,7 @@ use Olgun\PagePerformance\Console\PlanBladeOptimization;
 use Olgun\PagePerformance\Console\TraceClearCommand;
 use Olgun\PagePerformance\Console\TraceListCommand;
 use Olgun\PagePerformance\Console\TraceShowCommand;
+use Olgun\PagePerformance\Console\WarmBladeCache;
 use Olgun\PagePerformance\Trace\TraceMiddleware;
 use Olgun\PagePerformance\Trace\TraceRecorder;
 use Olgun\PagePerformance\Trace\TraceStore;
@@ -68,10 +70,20 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             $compiledRoot = config()->string('view.compiled', storage_path('framework/views'));
             $cacheDir = rtrim($compiledRoot, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.'perf-blade';
             $memoLimit = config()->integer('page-performance.blade.memo_limit', 2_048);
+            $persistentMemoLimit = config()->integer('page-performance.blade.persistent_memo_limit', 1_024);
             /** @var BladeConfig $bladeConfig */
             $bladeConfig = $app->make(BladeConfig::class);
 
-            return new BladeRuntime($app, $view, $blade, $cacheDir, $memoLimit, $bladeConfig);
+            $runtime = new BladeRuntime($app, $view, $blade, $cacheDir, $memoLimit, $bladeConfig, $persistentMemoLimit);
+
+            $bundlePath = config()->string('page-performance.blade.bundle_path', BladeBundleCompiler::defaultBundlePath());
+            $allowBundleInDebug = config()->boolean('page-performance.blade.load_bundle_in_debug', false);
+
+            if ((! $app->hasDebugModeEnabled() || $allowBundleInDebug) && is_file($bundlePath)) {
+                $runtime->loadBundle($bundlePath);
+            }
+
+            return $runtime;
         });
 
         $this->app->singleton(BladeCompiler::class, function (Application $app): BladeCompiler {
@@ -117,6 +129,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             MeasureRequests::class,
             AuditPerformance::class,
             PlanBladeOptimization::class,
+            WarmBladeCache::class,
             TraceListCommand::class,
             TraceShowCommand::class,
             TraceClearCommand::class,
@@ -142,6 +155,14 @@ final class PagePerformanceServiceProvider extends ServiceProvider
 
         if (config()->boolean('page-performance.blade.auto_safe_fold', false)) {
             $bladeConfig->autoSafeFold(true);
+        }
+
+        if (config()->boolean('page-performance.blade.promote_static_memo_to_fold', false)) {
+            $bladeConfig->promoteStaticMemoToFold(true);
+        }
+
+        if (config()->boolean('page-performance.blade.persistent_memo', false)) {
+            $bladeConfig->persistentMemo(true);
         }
 
         if (config()->boolean('page-performance.blade.debug', false)) {

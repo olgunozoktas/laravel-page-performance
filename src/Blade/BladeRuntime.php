@@ -7,7 +7,6 @@ namespace Olgun\PagePerformance\Blade;
 use Illuminate\Container\Container;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Support\Htmlable;
-use Illuminate\Support\Str;
 use Illuminate\Support\ViewErrorBag;
 use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
 use Illuminate\View\ComponentAttributeBag;
@@ -34,11 +33,7 @@ final class BladeRuntime
 
     private bool $folding = false;
 
-    /** @var list<array<string, mixed>> */
-    private array $dataStack = [];
-
-    /** @var list<array<string, mixed>> */
-    private array $slotsStack = [];
+    private readonly BladeAwareStack $awareStack;
 
     private readonly BladeMemoStore $memoStore;
 
@@ -49,6 +44,8 @@ final class BladeRuntime
     /** @var array<string, string> source path => compiled function file path */
     private array $compiledPaths = [];
 
+    private bool $bundleLoaded = false;
+
     public function __construct(
         private readonly Application $app,
         private readonly ViewFactory $view,
@@ -56,8 +53,31 @@ final class BladeRuntime
         private readonly string $cacheDirectory,
         int $memoLimit = 2_048,
         private readonly ?BladeConfig $config = null,
+        int $persistentMemoLimit = 1_024,
     ) {
-        $this->memoStore = new BladeMemoStore($memoLimit);
+        $this->awareStack = new BladeAwareStack;
+        $this->memoStore = new BladeMemoStore($memoLimit, $persistentMemoLimit);
+    }
+
+    /**
+     * Load a precompiled single-file component bundle (`perf:blade:warm`) once
+     * so every bundled component function is already defined in OPcache.
+     */
+    public function loadBundle(string $bundlePath): bool
+    {
+        if ($this->bundleLoaded || ! is_file($bundlePath)) {
+            return $this->bundleLoaded;
+        }
+
+        require_once $bundlePath;
+        $this->bundleLoaded = true;
+
+        return true;
+    }
+
+    public function isBundleLoaded(): bool
+    {
+        return $this->bundleLoaded;
     }
 
     public static function instance(): self
@@ -252,118 +272,70 @@ final class BladeRuntime
     }
 
     /**
-     * Push component attributes and optional slots onto the `@aware` stack,
-     * normalizing kebab-case keys to camelCase while preserving originals.
-     *
      * @param  array<string, mixed>  $data
      * @param  array<string, mixed>  $slots
      */
     public function pushData(array $data, array $slots = []): void
     {
-        if (($data['attributes'] ?? null) instanceof ComponentAttributeBag) {
-            /** @var array<string, mixed> $bagAttrs */
-            $bagAttrs = $data['attributes']->getAttributes();
-            unset($data['attributes']);
-            $data = array_merge($bagAttrs, $data);
-        }
-
-        foreach ($data as $key => $value) {
-            if (str_contains((string) $key, '-')) {
-                $camel = Str::camel((string) $key);
-
-                if (! array_key_exists($camel, $data)) {
-                    $data[$camel] = $value;
-                }
-            }
-        }
-
-        $this->dataStack[] = $data;
-        $this->slotsStack[] = $slots;
+        $this->awareStack->push($data, $slots);
     }
 
     /**
-     * Attach rendered slots to the current stack frame for `@aware` slot lookups.
-     *
      * @param  array<string, mixed>  $slots
      */
     public function pushSlots(array $slots): void
     {
-        $top = count($this->slotsStack) - 1;
-
-        if ($top >= 0) {
-            $this->slotsStack[$top] = $slots;
-        }
+        $this->awareStack->pushSlots($slots);
     }
 
     public function popData(): void
     {
-        array_pop($this->dataStack);
-        array_pop($this->slotsStack);
+        $this->awareStack->pop();
     }
 
-    /**
-     * Resolve an `@aware` value from the nearest compiled ancestor (checking
-     * slots before attributes, matching Laravel Blade), falling back to Blade's
-     * consumable component stack.
-     */
     public function aware(string $key, mixed $default = null): mixed
     {
-        $camelKey = str_contains($key, '-') ? Str::camel($key) : $key;
-
-        for ($i = count($this->dataStack) - 1; $i >= 0; $i--) {
-            if (array_key_exists($key, $this->slotsStack[$i])) {
-                return $this->slotsStack[$i][$key];
-            }
-
-            if ($camelKey !== $key && array_key_exists($camelKey, $this->slotsStack[$i])) {
-                return $this->slotsStack[$i][$camelKey];
-            }
-
-            if (array_key_exists($key, $this->dataStack[$i])) {
-                return $this->dataStack[$i][$key];
-            }
-
-            if ($camelKey !== $key && array_key_exists($camelKey, $this->dataStack[$i])) {
-                return $this->dataStack[$i][$camelKey];
-            }
-        }
-
-        $sentinel = new \stdClass;
-        $fromBlade = $this->view->getConsumableComponentData($key, $sentinel);
-
-        if ($fromBlade !== $sentinel) {
-            return $fromBlade;
-        }
-
-        return value($default);
+        return $this->awareStack->resolve($this->view, $key, $default);
     }
 
     /**
      * @param  array<string, mixed>  $params
      */
-    public function memoKey(string $component, array $params, string $slotFingerprint = ''): ?string
+    public function memoKey(string $component, array $params, string $slotFingerprint = '', bool $persistent = false): ?string
     {
-        return $this->memoStore->key($component, $params, $slotFingerprint);
+        $locale = $persistent ? $this->app->getLocale() : null;
+
+        return $this->memoStore->key($component, $params, $slotFingerprint, $locale);
     }
 
-    public function memoHas(string $key): bool
+    public function memoHas(string $key, bool $persistent = false): bool
     {
-        return $this->memoStore->has($key);
+        return $this->memoStore->has($key, $persistent);
     }
 
-    public function memoGet(string $key): string
+    public function memoGet(string $key, bool $persistent = false): string
     {
-        return $this->memoStore->get($key);
+        return $this->memoStore->get($key, $persistent);
     }
 
-    public function memoPut(string $key, string $html): void
+    public function memoPut(string $key, string $html, bool $persistent = false): void
     {
-        $this->memoStore->put($key, $html);
+        $this->memoStore->put($key, $html, $persistent);
     }
 
     public function memoCount(): int
     {
         return $this->memoStore->count();
+    }
+
+    public function persistentMemoCount(): int
+    {
+        return $this->memoStore->persistentCount();
+    }
+
+    public function clearPersistentMemo(): void
+    {
+        $this->memoStore->flushPersistent();
     }
 
     public function recordRender(string $name, string $strategy, float $ms, bool $memoHit = false): void
@@ -374,12 +346,12 @@ final class BladeRuntime
     public function flushState(): void
     {
         $this->folding = false;
-        $this->dataStack = [];
-        $this->slotsStack = [];
+        $this->awareStack->flush();
         $this->memoStore->flush();
 
         if ($this->app->hasDebugModeEnabled()) {
             $this->compiledPaths = [];
+            $this->memoStore->flushPersistent();
         }
 
         $this->profiler?->reset();

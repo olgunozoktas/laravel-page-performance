@@ -1,12 +1,20 @@
 use crate::rules::{scan_source, Finding};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 const SKIP_DIRS: &[&str] = &["vendor", "node_modules", ".git", "storage", "bootstrap"];
 
-pub fn scan_parallel(root: &Path, category: Option<&str>) -> (usize, Vec<Finding>) {
-    let files = collect_files(root);
+pub fn scan_parallel(
+    root: &Path,
+    category: Option<&str>,
+    explicit_files: Option<&[PathBuf]>,
+) -> (usize, Vec<Finding>) {
+    let files = match explicit_files {
+        Some(list) => list.iter().filter(|p| p.is_file()).cloned().collect(),
+        None => collect_files(root),
+    };
     let total = files.len();
 
     if total == 0 {
@@ -18,18 +26,28 @@ pub fn scan_parallel(root: &Path, category: Option<&str>) -> (usize, Vec<Finding
         .unwrap_or(4)
         .min(total);
 
-    let chunk_size = (total + workers - 1) / workers;
     let base = root.to_path_buf();
+    let cursor = AtomicUsize::new(0);
     let mut all_findings: Vec<Finding> = Vec::new();
 
+    // Lock-free AtomicUsize work-stealing keeps all CPU cores busy even when
+    // large Blade templates cluster inside one directory.
     thread::scope(|scope| {
         let mut handles = Vec::with_capacity(workers);
 
-        for chunk in files.chunks(chunk_size) {
+        for _ in 0..workers {
+            let files_ref = &files;
             let base_ref = &base;
+            let cursor_ref = &cursor;
+
             handles.push(scope.spawn(move || {
                 let mut local = Vec::new();
-                for path in chunk {
+                loop {
+                    let idx = cursor_ref.fetch_add(1, Ordering::Relaxed);
+                    if idx >= files_ref.len() {
+                        break;
+                    }
+                    let path = &files_ref[idx];
                     let Ok(source) = fs::read_to_string(path) else {
                         continue;
                     };
@@ -63,7 +81,7 @@ pub fn scan_parallel(root: &Path, category: Option<&str>) -> (usize, Vec<Finding
         a.file
             .cmp(&b.file)
             .then(a.line.cmp(&b.line))
-            .then(a.rule.cmp(b.rule))
+            .then(a.rule.cmp(&b.rule))
     });
 
     (total, all_findings)
@@ -93,7 +111,6 @@ fn collect_files(root: &Path) -> Vec<PathBuf> {
     for dir in roots {
         walk_dir(&dir, &mut files);
     }
-    files.sort();
     files
 }
 

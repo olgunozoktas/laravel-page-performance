@@ -21,17 +21,32 @@ final readonly class CodeAuditor
      */
     public function scan(string $root, ?string $category = null): array
     {
+        return $this->scanFiles($root, AuditFileCollector::collect($root), $category);
+    }
+
+    /**
+     * Scan an explicit list of file paths (e.g. git-changed files for `--changed`).
+     *
+     * @param  list<string>  $files
+     * @return array{engine: string, files: int, elapsed_ms: float, findings: list<AuditFinding>}
+     */
+    public function scanFiles(string $root, array $files, ?string $category = null): array
+    {
         $started = hrtime(true);
-        $files = AuditFileCollector::collect($root);
         $findings = [];
         $base = rtrim($root, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
+        $scanned = 0;
 
         foreach ($files as $path) {
+            if (! is_file($path)) {
+                continue;
+            }
+
+            $scanned++;
             $relative = str_starts_with($path, $base) ? substr($path, strlen($base)) : $path;
             $source = (string) file_get_contents($path);
-            $fileFindings = $this->scanSource($relative, $source);
 
-            foreach ($fileFindings as $finding) {
+            foreach ($this->scanSource($relative, $source) as $finding) {
                 if ($category !== null && $category !== '' && $finding->category !== $category) {
                     continue;
                 }
@@ -44,7 +59,7 @@ final readonly class CodeAuditor
 
         return [
             'engine' => 'php',
-            'files' => count($files),
+            'files' => $scanned,
             'elapsed_ms' => round((hrtime(true) - $started) / 1e6, 2),
             'findings' => $findings,
         ];
@@ -329,6 +344,10 @@ final readonly class CodeAuditor
                 message: 'Class-based Blade component cannot be compiled to a fast anonymous function. Convert to an anonymous component if hot.',
                 snippet: trim($lines[max(0, $classLine - 1)] ?? ''),
             );
+        }
+
+        foreach (ExtendedCodeRules::scan($relativePath, $source, $lines, $isBlade, $inPhpClass) as $extra) {
+            $findings[] = $extra;
         }
 
         return $findings;

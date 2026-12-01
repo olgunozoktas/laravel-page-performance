@@ -15,7 +15,7 @@ pub struct Finding {
     pub snippet: String,
 }
 
-const UNSAFE_FOLD_CHECKS: &[(&str, &str)] = &[
+pub const UNSAFE_FOLD_CHECKS: &[(&str, &str)] = &[
     ("@auth", "authorization/auth directive depends on the current user"),
     ("@guest", "authorization/auth directive depends on the current user"),
     ("@can", "authorization/auth directive depends on the current user"),
@@ -328,6 +328,8 @@ pub fn scan_source(rel: &str, source: &str) -> Vec<Finding> {
             snippet: lines.get(line.saturating_sub(1)).copied().unwrap_or("").trim().to_string(),
         });
     }
+
+    crate::extra_rules::scan_extra(rel, &lines, is_blade, in_php_class, &mut out);
 
     out
 }
