@@ -36,7 +36,8 @@
         "pestphp/pest-plugin-laravel": "^4.0"
     },
     "suggest": {
-        "livewire/livewire": "Adds per-component render timing and snapshot payload bytes to every page row."
+        "livewire/livewire": "Adds per-component render timing and snapshot payload bytes to every page row.",
+        "olgunozoktas/laravel-blade-optimizer": "Dedicated lean production Blade compiler, OPcache bundler, and instant-page HTML runtime (lets you keep laravel-page-performance in require-dev)."
     },
     "autoload": {
         "psr-4": {

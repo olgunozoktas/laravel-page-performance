@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Olgun\PagePerformance\Blade\BladeCompiler;
 use Olgun\PagePerformance\Blade\BladeRuntime;
+use Olgun\PagePerformance\Blade\ExternalBladeBridge;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 /**
@@ -100,6 +101,7 @@ final class TraceMiddleware
 
         $recorder->startRequest($url, $request->method());
         $runtime->attachTraceRecorder($recorder);
+        ExternalBladeBridge::attachTracer($recorder);
 
         try {
             /** @var SymfonyResponse $response */
@@ -107,6 +109,7 @@ final class TraceMiddleware
         } finally {
             $recorder->stopRequest();
             $runtime->attachTraceRecorder(null);
+            ExternalBladeBridge::detachTracer();
         }
 
         if ($this->shouldSkipResponse($request, $response)) {

@@ -19,6 +19,7 @@ use InvalidArgumentException;
 use Olgun\PagePerformance\Audit\HtmlAuditor;
 use Olgun\PagePerformance\Blade\BladeProfiler;
 use Olgun\PagePerformance\Blade\BladeRuntime;
+use Olgun\PagePerformance\Blade\ExternalBladeBridge;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -112,6 +113,8 @@ final class PageMeasurer
             $bladeRuntime->attachProfiler($bladeProfiler);
         }
 
+        ExternalBladeBridge::attachProfiler($bladeProfiler);
+
         try {
             $cold = 0.0;
 
@@ -139,6 +142,8 @@ final class PageMeasurer
             if ($bladeRuntime instanceof BladeRuntime) {
                 $bladeRuntime->attachProfiler(null);
             }
+
+            ExternalBladeBridge::detachTracer();
         }
     }
 

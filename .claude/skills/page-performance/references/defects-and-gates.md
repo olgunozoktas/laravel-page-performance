@@ -1,0 +1,38 @@
+# Defects, Static Rules, CI Gates, and Honest Limits
+
+Read this file when diagnosing a specific finding, configuring CI gates, or verifying tool limits.
+
+## Page and HTML defect table
+
+| Label | Trigger rule | Fix direction |
+|---|---|---|
+| `repeated-query` | Identical SQL and bindings ran `>= 2` times. | Memoize in memory or use Livewire `#[Computed]`. |
+| `n-plus-one` | Same normalized SQL (`in (?,?)` collapsed to `in (?)`) ran `>= 5` distinct binding sets. | Eager load with `with()` or batch queries. |
+| `vendor-bound` | Outbound Laravel HTTP call ran inside a render. | Move behind a queue job, cache, or authorized `#[Lazy]` component. |
+| `payload-heavy` | Compressed `wire` response `>= 100 KB`. | Paginate or trim payload; judge compressed bytes, not raw HTML. |
+| `snapshot-heavy` | Livewire snapshot `>= 4 KB` or `>= 3%` of response. | Run `perf:pages --snapshot-breakdown`; move bloated public properties to `#[Computed]` (`#[Locked]` does not strip them). |
+| `child-heavy` | One child Livewire component took `>= 25%` of its parent render. | Optimize the named child component. |
+| `query-heavy` / `unbudgeted` | Over budget or missing budget/exemption reason. | Reduce queries or record a dated budget with `why`. |
+| `missing-html-lang`, `missing-title`, `missing-meta-description`, `missing-h1`, `multiple-h1`, `image-missing-alt` | Deterministic SEO defects on full `<html` documents. | Fix in layout/view, or disable inapplicable checks in `page-performance.html_checks`. |
+| `render-blocking-script`, `font-preload-no-crossorigin`, `image-missing-dimensions`, `lcp-lazy-conflict`, `excess-high-priority`, `duplicate-alpine` | Core Web Vitals (LCP/CLS/INP) and duplicate Alpine runtime defects. | Defer scripts, add `crossorigin` to font preloads, add `width`/`height`, never pair `loading="lazy"` with `fetchpriority="high"`, and load Alpine once. |
+
+## 22 static `perf:audit` rules (100% PHP and Rust `v0.2.0` parity)
+
+- **Blade (`blade`, 7):** `blade-unsafe-fold`, `blade-app-prop`, `blade-aware-in-comment`, `blade-component-in-loop`, `blade-class-component`, `blade-inline-svg-in-loop`, `blade-fold-conditional-slot`.
+- **Livewire (`livewire`, 9):** `lw-foreach-no-key`, `lw-model-property`, `lw-unbounded-array`, `lw-cached-computed-no-key`, `lw-live-text-input`, `lw-poll-no-interval`, `livewire-unkeyed-loop`, `eloquent-select-star-livewire`, `livewire-render-queries`.
+- **Alpine (`alpine`, 3):** `alpine-blade-interpolation`, `alpine-x-for-no-key`, `alpine-unthrottled-scroll-resize`.
+- **Core Web Vitals (`cwv`, 3):** `cwv-render-blocking-script`, `cwv-lcp-lazy-conflict`, `cwv-font-preload-no-crossorigin`.
+
+## Deterministic CI baseline contract (`--save-baseline` / `--compare`)
+
+- Strict `0` regression tolerance: `queries`, `duplicates`, `n_plus_one`, `html_defects`, `blade_unoptimized`.
+- Byte tolerance (`--byte-tolerance=5`, minimum `+256 B` floor): `wire_bytes`, `snapshot_bytes`.
+- Never compared in CI: wall milliseconds, database milliseconds, peak memory.
+
+## Honest limits
+
+1. **Per-component Livewire phase timing is local-only:** Livewire gates its `profile` event on `app.debug`. Snapshot byte size works in every environment.
+2. **`vendor-bound` tracks Laravel's HTTP client only:** raw cURL or direct Guzzle SDK calls do not appear; a finding is proof, silence is not.
+3. **CLI OPcache and machine load affect times:** run `php -d opcache.enable_cli=1` when 1-minute load is below core count. Query counts and byte sizes stay exact under any load.
+4. **Parameterized routes need explicit values:** set `page-performance.parameters` or pass `--param=route.name:param=value` so missing rows do not fake 3 ms 404 wins.
+5. **No production writes:** `perf:pages` sweeps GET routes only and refuses production; `perf:requests` rolls back transactions and blocks stray HTTP calls.
