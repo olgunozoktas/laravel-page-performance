@@ -8,4 +8,5 @@ description = "Optional zero-dependency multi-core static auditor for olgunozokt
 opt-level = 3
 lto = true
 codegen-units = 1
+panic = "abort"
 strip = true

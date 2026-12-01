@@ -43,6 +43,7 @@ final class BladeRuntime
         private readonly LaravelBladeCompiler $blade,
         private readonly string $cacheDirectory,
         private readonly int $memoLimit = 2_048,
+        private readonly ?BladeConfig $config = null,
     ) {}
 
     public static function instance(): self
@@ -117,7 +118,11 @@ final class BladeRuntime
 
             $source = (string) file_get_contents($resolvedPath);
             $wrapper = new BladeWrapper($this->blade);
-            $php = $wrapper->wrap($source, $resolvedPath);
+            $php = $wrapper->wrap(
+                source: $source,
+                path: $resolvedPath,
+                minifyWhitespace: $this->config?->shouldMinifyWhitespace() ?? false,
+            );
 
             // Atomic write so concurrent PHP-FPM/Octane workers never read a partial file.
             $tmp = $target.'.'.getmypid().'.tmp';
@@ -160,10 +165,44 @@ final class BladeRuntime
      * Build a deterministic per-request memo key, or null when any input value
      * cannot be safely serialized (e.g. Closures or non-scalar objects).
      *
+     * Fast-path avoids `serialize()` and `xxh128` for empty or small flat scalar
+     * parameter maps (the 90%+ common case for icons, badges, and buttons).
+     *
      * @param  array<string, mixed>  $params
      */
     public function memoKey(string $component, array $params, string $slotFingerprint = ''): ?string
     {
+        if ($params === []) {
+            return $component."\0".$slotFingerprint;
+        }
+
+        if (count($params) <= 8) {
+            $fast = $component."\0".$slotFingerprint;
+            $allFlatScalars = true;
+
+            foreach ($params as $key => $value) {
+                if (is_string($value)) {
+                    $fast .= "\x1f".$key.'=s'.strlen($value).':'.$value;
+                } elseif (is_int($value)) {
+                    $fast .= "\x1f".$key.'=i'.$value;
+                } elseif (is_bool($value)) {
+                    $fast .= "\x1f".$key.'=b'.($value ? '1' : '0');
+                } elseif ($value === null) {
+                    $fast .= "\x1f".$key.'=n';
+                } elseif (is_float($value)) {
+                    $fast .= "\x1f".$key.'=f'.$value;
+                } else {
+                    $allFlatScalars = false;
+
+                    break;
+                }
+            }
+
+            if ($allFlatScalars) {
+                return strlen($fast) <= 160 ? $fast : hash('xxh128', $fast);
+            }
+        }
+
         foreach ($params as $value) {
             if (! $this->isMemoizableValue($value)) {
                 return null;
@@ -208,13 +247,25 @@ final class BladeRuntime
 
     /**
      * Reset all per-request state (called between Octane requests and tests).
+     *
+     * Keeps compiled file path mappings across non-debug Octane requests to
+     * avoid repeated realpath()/filemtime() syscalls per component render.
      */
     public function flushState(): void
     {
         $this->dataStack = [];
         $this->memo = [];
-        $this->compiledPaths = [];
+
+        if ($this->app->hasDebugModeEnabled()) {
+            $this->compiledPaths = [];
+        }
+
         $this->profiler?->reset();
+    }
+
+    public function clearCompiledPaths(): void
+    {
+        $this->compiledPaths = [];
     }
 
     private function isMemoizableValue(mixed $value): bool

@@ -100,3 +100,17 @@ it('honours per-check html_checks disable overrides', function (): void {
     expect($result->defects())->toBeEmpty()
         ->and($result->characteristics())->toBeEmpty();
 });
+
+it('reports inline SVG bloat and heavy inline JS as characteristics while ignoring JSON script blocks', function (): void {
+    $svgs = str_repeat('<svg viewBox="0 0 24 24"><path d="'.str_repeat('M0 0 ', 80).'"></path></svg>', 55);
+    $heavyJs = '<script>'.str_repeat('var x = 1;', 3_500).'</script>';
+    $heavyJson = '<script type="application/ld+json">'.str_repeat('{"a":1},', 6_000).'</script>';
+
+    $bloated = HtmlAuditor::audit(validHtmlDocument('', $svgs.$heavyJs));
+    expect($bloated->defects())->toBeEmpty()
+        ->and($bloated->characteristicLabels())->toContain('inline-svg-bloat')
+        ->and($bloated->characteristicLabels())->toContain('inline-script-heavy');
+
+    $jsonOnly = HtmlAuditor::audit(validHtmlDocument('', $heavyJson));
+    expect($jsonOnly->characteristicLabels())->not->toContain('inline-script-heavy');
+});

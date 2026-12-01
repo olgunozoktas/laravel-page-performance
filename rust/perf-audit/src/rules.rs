@@ -1,7 +1,8 @@
 use crate::matchers::{
-    extract_x_component_name, find_line_containing, has_alpine_blade_interpolation, has_app_prop,
-    has_aware_in_comment, has_bare_wire_poll, has_fold_true, has_unthrottled_wire_model_live,
-    parse_public_property, strip_unblaze_and_comments,
+    contains_ascii_icase, extract_x_component_name, find_line_containing,
+    has_alpine_blade_interpolation, has_app_prop, has_aware_in_comment, has_bare_wire_poll,
+    has_fold_true, has_unthrottled_wire_model_live, parse_public_property,
+    strip_unblaze_and_comments,
 };
 
 pub struct Finding {
@@ -49,17 +50,21 @@ const UNSAFE_FOLD_CHECKS: &[(&str, &str)] = &[
 ];
 
 pub fn scan_source(rel: &str, source: &str) -> Vec<Finding> {
-    let mut out = Vec::new();
     let is_blade = rel.ends_with(".blade.php");
-    let is_component_file = is_blade && (rel.contains("views/components/") || rel.starts_with("components/"));
-    let is_livewire = source.contains("extends Component")
-        || source.contains("new class extends Component")
-        || source.contains("wire:");
     let in_php_class = source.contains("extends Component") || source.contains("new class extends Component");
+
+    // Fast O(1) skip for plain PHP classes (controllers, models, jobs, migrations).
+    if !is_blade && !in_php_class {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    let is_component_file = is_blade && (rel.contains("views/components/") || rel.starts_with("components/"));
+    let is_livewire = in_php_class || source.contains("wire:");
     let lines: Vec<&str> = source.lines().collect();
 
     if is_blade {
-        if has_fold_true(source) {
+        if (source.contains("@blaze") || source.contains("@perf")) && has_fold_true(source) {
             let stripped = strip_unblaze_and_comments(source);
             for (needle, reason) in UNSAFE_FOLD_CHECKS {
                 if stripped.contains(needle) {
@@ -80,7 +85,7 @@ pub fn scan_source(rel: &str, source: &str) -> Vec<Finding> {
             }
         }
 
-        if is_component_file && has_app_prop(source) {
+        if is_component_file && source.contains("@props") && has_app_prop(source) {
             let line = find_line_containing(&lines, "@props").unwrap_or(1);
             out.push(Finding {
                 file: rel.to_string(),
@@ -93,7 +98,7 @@ pub fn scan_source(rel: &str, source: &str) -> Vec<Finding> {
             });
         }
 
-        if is_component_file && has_aware_in_comment(&lines) {
+        if is_component_file && source.contains("@aware") && has_aware_in_comment(&lines) {
             let line = find_line_containing(&lines, "@aware").unwrap_or(1);
             out.push(Finding {
                 file: rel.to_string(),
@@ -109,21 +114,24 @@ pub fn scan_source(rel: &str, source: &str) -> Vec<Finding> {
 
     let mut loop_depth: usize = 0;
     let mut in_head = false;
+    let has_head_tag = is_blade && contains_ascii_icase(source, "<head");
 
     for (idx, line) in lines.iter().enumerate() {
         let n = idx + 1;
-        let lower = line.to_ascii_lowercase();
         let prev1 = if idx > 0 { lines[idx - 1] } else { "" };
         let prev2 = if idx > 1 { lines[idx - 2] } else { "" };
+        let has_lt = line.as_bytes().contains(&b'<');
 
-        if lower.contains("<head") {
-            in_head = true;
-        }
-        if lower.contains("</head>") {
-            in_head = false;
+        if has_head_tag && has_lt {
+            if contains_ascii_icase(line, "<head") {
+                in_head = true;
+            }
+            if contains_ascii_icase(line, "</head>") {
+                in_head = false;
+            }
         }
 
-        if is_blade && (line.contains("@foreach(") || line.contains("@foreach ") || line.contains("@forelse(") || line.contains("@forelse ") || line.contains("@for(") || line.contains("@for ")) {
+        if is_blade && line.contains("@for") && (line.contains("@foreach(") || line.contains("@foreach ") || line.contains("@forelse(") || line.contains("@forelse ") || line.contains("@for(") || line.contains("@for ")) {
             loop_depth += 1;
             if is_livewire {
                 let end = (idx + 6).min(lines.len().saturating_sub(1));
@@ -142,11 +150,11 @@ pub fn scan_source(rel: &str, source: &str) -> Vec<Finding> {
             }
         }
 
-        if is_blade && (line.contains("@endforeach") || line.contains("@endforelse") || line.contains("@endfor")) {
+        if is_blade && line.contains("@endfor") && (line.contains("@endforeach") || line.contains("@endforelse") || line.contains("@endfor")) {
             loop_depth = loop_depth.saturating_sub(1);
         }
 
-        if is_blade && loop_depth > 0 {
+        if is_blade && loop_depth > 0 && has_lt && line.contains("<x-") {
             if let Some(tag_name) = extract_x_component_name(line) {
                 out.push(Finding {
                     file: rel.to_string(),
@@ -255,42 +263,56 @@ pub fn scan_source(rel: &str, source: &str) -> Vec<Finding> {
             });
         }
 
-        if is_blade && in_head && lower.contains("<script") && lower.contains("src=")
-            && !lower.contains("defer") && !lower.contains("async") && !lower.contains("type=\"module\"") && !lower.contains("type='module'")
-        {
-            out.push(Finding {
-                file: rel.to_string(),
-                line: n,
-                rule: "cwv-render-blocking-script",
-                category: "cwv",
-                severity: "error",
-                message: "Render-blocking <script src> in <head> without defer, async, or type=\"module\".".to_string(),
-                snippet: line.trim().to_string(),
-            });
-        }
+        if is_blade && has_lt {
+            if in_head
+                && contains_ascii_icase(line, "<script")
+                && contains_ascii_icase(line, "src=")
+                && !contains_ascii_icase(line, "defer")
+                && !contains_ascii_icase(line, "async")
+                && !contains_ascii_icase(line, "type=\"module\"")
+                && !contains_ascii_icase(line, "type='module'")
+            {
+                out.push(Finding {
+                    file: rel.to_string(),
+                    line: n,
+                    rule: "cwv-render-blocking-script",
+                    category: "cwv",
+                    severity: "error",
+                    message: "Render-blocking <script src> in <head> without defer, async, or type=\"module\".".to_string(),
+                    snippet: line.trim().to_string(),
+                });
+            }
 
-        if is_blade && lower.contains("<img") && lower.contains("fetchpriority=\"high\"") && lower.contains("loading=\"lazy\"") {
-            out.push(Finding {
-                file: rel.to_string(),
-                line: n,
-                rule: "cwv-lcp-lazy-conflict",
-                category: "cwv",
-                severity: "error",
-                message: "<img> combines fetchpriority=\"high\" with loading=\"lazy\", which delays LCP.".to_string(),
-                snippet: line.trim().to_string(),
-            });
-        }
+            if contains_ascii_icase(line, "<img")
+                && contains_ascii_icase(line, "fetchpriority=\"high\"")
+                && contains_ascii_icase(line, "loading=\"lazy\"")
+            {
+                out.push(Finding {
+                    file: rel.to_string(),
+                    line: n,
+                    rule: "cwv-lcp-lazy-conflict",
+                    category: "cwv",
+                    severity: "error",
+                    message: "<img> combines fetchpriority=\"high\" with loading=\"lazy\", which delays LCP.".to_string(),
+                    snippet: line.trim().to_string(),
+                });
+            }
 
-        if is_blade && lower.contains("<link") && lower.contains("rel=\"preload\"") && lower.contains("as=\"font\"") && !lower.contains("crossorigin") {
-            out.push(Finding {
-                file: rel.to_string(),
-                line: n,
-                rule: "cwv-font-preload-no-crossorigin",
-                category: "cwv",
-                severity: "error",
-                message: "Font preload lacks crossorigin attribute and will trigger a duplicate font download.".to_string(),
-                snippet: line.trim().to_string(),
-            });
+            if contains_ascii_icase(line, "<link")
+                && contains_ascii_icase(line, "rel=\"preload\"")
+                && contains_ascii_icase(line, "as=\"font\"")
+                && !contains_ascii_icase(line, "crossorigin")
+            {
+                out.push(Finding {
+                    file: rel.to_string(),
+                    line: n,
+                    rule: "cwv-font-preload-no-crossorigin",
+                    category: "cwv",
+                    severity: "error",
+                    message: "Font preload lacks crossorigin attribute and will trigger a duplicate font download.".to_string(),
+                    snippet: line.trim().to_string(),
+                });
+            }
         }
     }
 

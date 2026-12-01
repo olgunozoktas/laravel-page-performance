@@ -1,0 +1,95 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Olgun\PagePerformance\Blade;
+
+/**
+ * Emits PHP attribute array expressions for compiled `<x-...>` component calls.
+ */
+final readonly class AttributePhpEmitter
+{
+    /**
+     * @param  list<array{name: string, value: string, bound: bool, short: bool, boolean: bool, rawAttr: bool}>  $attributes
+     */
+    public static function compile(array $attributes): string
+    {
+        if ($attributes === []) {
+            return '[]';
+        }
+
+        $entries = [];
+        $hasMerge = false;
+
+        foreach ($attributes as $attr) {
+            if ($attr['rawAttr']) {
+                $hasMerge = true;
+                $entries[] = '($attributes instanceof \\Illuminate\\View\\ComponentAttributeBag ? $attributes->getAttributes() : [])';
+
+                continue;
+            }
+
+            $key = var_export($attr['name'], true);
+
+            if ($attr['boolean']) {
+                $valPhp = 'true';
+            } elseif ($attr['bound'] || $attr['short']) {
+                $valPhp = $attr['value'];
+            } else {
+                $valPhp = self::compileInterpolatedString($attr['value']);
+            }
+
+            if ($hasMerge) {
+                $entries[] = sprintf('[%s => %s]', $key, $valPhp);
+            } else {
+                $entries[] = sprintf('%s => %s', $key, $valPhp);
+            }
+        }
+
+        if ($hasMerge) {
+            $normalized = [];
+
+            foreach ($entries as $entry) {
+                $normalized[] = str_starts_with($entry, '[') || str_starts_with($entry, '(')
+                    ? $entry
+                    : '['.$entry.']';
+            }
+
+            return 'array_merge('.implode(', ', $normalized).')';
+        }
+
+        return '['.implode(', ', $entries).']';
+    }
+
+    /**
+     * Compile a string attribute value that may contain `{{ $expr }}` or `{!! $expr !!}`.
+     */
+    public static function compileInterpolatedString(string $value): string
+    {
+        if (! str_contains($value, '{{') && ! str_contains($value, '{!!')) {
+            return var_export($value, true);
+        }
+
+        $parts = preg_split('/(\{\{.*?\}\}|\{!!.*?!!\})/s', $value, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
+
+        if ($parts === false) {
+            return var_export($value, true);
+        }
+
+        $exprs = [];
+
+        foreach ($parts as $part) {
+            if (str_starts_with($part, '{{') && str_ends_with($part, '}}')) {
+                $inner = trim(substr($part, 2, -2));
+                $exprs[] = 'e('.$inner.')';
+            } elseif (str_starts_with($part, '{!!') && str_ends_with($part, '!!}')) {
+                $inner = trim(substr($part, 3, -3));
+                $exprs[] = '(string) ('.$inner.')';
+            } else {
+                $exprs[] = var_export($part, true);
+            }
+        }
+
+        return implode(' . ', $exprs);
+    }
+}
