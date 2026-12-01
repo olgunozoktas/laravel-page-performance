@@ -82,20 +82,32 @@ final class BladeMemoStore
 
     public function has(string $key, bool $persistent = false): bool
     {
-        if ($persistent && array_key_exists($key, $this->persistentEntries)) {
+        if ($persistent && isset($this->persistentEntries[$key])) {
             return true;
         }
 
-        return array_key_exists($key, $this->entries);
+        return isset($this->entries[$key]);
     }
 
     public function get(string $key, bool $persistent = false): string
     {
-        if ($persistent && array_key_exists($key, $this->persistentEntries)) {
+        if ($persistent && isset($this->persistentEntries[$key])) {
             return $this->persistentEntries[$key];
         }
 
         return $this->entries[$key] ?? '';
+    }
+
+    /**
+     * Single-lookup memo fetch returning the cached HTML on hit or null on miss.
+     */
+    public function getOrNull(string $key, bool $persistent = false): ?string
+    {
+        if ($persistent) {
+            return $this->persistentEntries[$key] ?? $this->entries[$key] ?? null;
+        }
+
+        return $this->entries[$key] ?? null;
     }
 
     public function put(string $key, string $html, bool $persistent = false): void
@@ -105,7 +117,7 @@ final class BladeMemoStore
                 return;
             }
 
-            if (count($this->persistentEntries) >= $this->persistentLimit && ! array_key_exists($key, $this->persistentEntries)) {
+            if (count($this->persistentEntries) >= $this->persistentLimit && ! isset($this->persistentEntries[$key])) {
                 return;
             }
 
@@ -118,7 +130,7 @@ final class BladeMemoStore
             return;
         }
 
-        if (count($this->entries) >= $this->limit && ! array_key_exists($key, $this->entries)) {
+        if (count($this->entries) >= $this->limit && ! isset($this->entries[$key])) {
             return;
         }
 

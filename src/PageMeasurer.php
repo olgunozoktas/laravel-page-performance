@@ -25,31 +25,11 @@ use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 /**
- * Requests one page several times and reports what it costs.
+ * Requests one page several times and reports what it costs (warmup excluded,
+ * one redirect hop followed, GET-only or sandboxed writes, query bindings hashed).
  *
- * WARM FIRST, ALWAYS. The first request handled in a PHP process resolves
- * singletons, reads the schema and primes the permission cache. Measured here:
- * about 90 ms, on whichever page happens to go first. `/` read 150 ms first and
- * 42 ms on its third run. A sweep without a warmup ranks pages by visit order
- * and presents it as a ranking by cost.
- *
- * ONE REDIRECT IS FOLLOWED. `/dashboard` answers 302 to a workspace-scoped URL,
- * and the page worth measuring is the one after the hop. More than one hop is
- * not followed: a chain is a finding of its own, not something to measure past.
- *
- * A PAGE NEVER WRITES. `perf:pages` sends GET only, and both commands refuse to
- * run in production. A named request of `perf:requests` may write: it runs
- * only with a {@see RequestSandbox}, which rolls each run back and refuses each
- * outbound call. The query log records SHAPES and a location; bindings are hashed by
- * {@see QueryDigest} before anything is kept, because a binding is a payer's
- * name or email and this output reaches a report file and a terminal.
- */
-/*
- * NOT `readonly`, and Rector will try to make it so again.
- *
- * It holds a mutable query buffer on purpose — see `listenOnce()`. A readonly
- * class cannot, which is how the buffer came to be a fresh closure capture per
- * request and how the whole command came to die of memory exhaustion.
+ * NOT `readonly`: holds a mutable query buffer so `listenOnce()` registers one
+ * DB listener per measurer instead of leaking a closure per request.
  */
 final class PageMeasurer
 {
@@ -61,6 +41,10 @@ final class PageMeasurer
     private array $records = [];
 
     private bool $listening = false;
+
+    private bool $capturingQueries = false;
+
+    private ?string $basePathPrefix = null;
 
     private OutboundCalls $outbound;
 
@@ -119,8 +103,8 @@ final class PageMeasurer
             $cold = 0.0;
 
             for ($i = 0; $i < max(1, $this->warmup); $i++) {
-                $warm = $this->once($request, $profile, $bladeProfiler, $bladeRuntime);
-                $cold = $i === 0 ? $warm->wallMs : $cold;
+                $warmMs = $this->onceWarmup($request, $profile, $bladeProfiler, $bladeRuntime);
+                $cold = $i === 0 ? $warmMs : $cold;
             }
 
             $runs = [];
@@ -128,6 +112,8 @@ final class PageMeasurer
             for ($i = 0; $i < max(1, $this->iterations); $i++) {
                 $runs[] = $this->once($request, $profile, $bladeProfiler, $bladeRuntime);
             }
+
+            $runs = $this->finalizeRuns($runs);
 
             return new PageResult($route, $cold, $runs, queryBudget: $queryBudget, budgetsApply: $budgetsApply);
         } catch (PageTimedOut $timedOut) {
@@ -137,6 +123,7 @@ final class PageMeasurer
         } catch (Throwable $throwable) {
             return PageResult::failed($route, Str::limit($throwable->getMessage(), 120));
         } finally {
+            $this->capturingQueries = false;
             $profile->unsubscribe();
 
             if ($bladeRuntime instanceof BladeRuntime) {
@@ -147,20 +134,7 @@ final class PageMeasurer
         }
     }
 
-    /**
-     * Register the query listener EXACTLY ONCE per measurer.
-     *
-     * `DB::listen()` has no counterpart that removes a listener. Registering
-     * one per request looked harmless and was not: a full sweep is 26 pages by
-     * 6 runs, so the process finished with 156 live listeners, every one still
-     * appending to the array its own closure had captured. Growth is quadratic
-     * in queries, and the bare `perf:pages` died with
-     * `Allowed memory size of 134217728 bytes exhausted` while printing NOTHING
-     * and exiting 255 — a PHP memory fatal cannot be caught, so the only fix is
-     * not to reach it.
-     *
-     * One listener, one buffer, cleared per run.
-     */
+    /** Register the DB + outbound HTTP listeners ONCE per measurer to prevent quadratic listener leaks. */
     private function listenOnce(): void
     {
         if ($this->listening) {
@@ -169,20 +143,15 @@ final class PageMeasurer
 
         $this->listening = true;
 
-        /*
-         * Outbound HTTP, on the same once-only terms and for the same reason.
-         *
-         * This is the costliest thing a render can do: a query is as slow as
-         * your database, a third party's API is as slow as somebody else's
-         * afternoon. Only Laravel's own client is visible here — a raw curl
-         * handle or a vendor SDK with its own Guzzle goes unseen, so the label
-         * firing is proof and its silence is not.
-         */
         Event::listen(RequestSending::class, function (RequestSending $event): void {
             $this->outbound->record($event->request->url());
         });
 
         DB::listen(function (QueryExecuted $query): void {
+            if (! $this->capturingQueries) {
+                return;
+            }
+
             $this->records[] = [
                 'sql' => $query->sql,
                 'bindings' => QueryDigest::bindingKey($query->bindings),
@@ -192,56 +161,54 @@ final class PageMeasurer
         });
     }
 
-    private function once(MeasurableRequest $request, LivewireProfile $profile, BladeProfiler $bladeProfiler, ?BladeRuntime $bladeRuntime): RequestMeasurement
+    private function onceWarmup(MeasurableRequest $request, LivewireProfile $profile, BladeProfiler $bladeProfiler, ?BladeRuntime $bladeRuntime): float
     {
-        $path = $request->path;
-        $followed = null;
-        $profile->reset();
-        $bladeRuntime?->flushState();
-        $bladeProfiler->reset();
-        $this->listenOnce();
-        $this->records = [];
-        $this->outbound->reset();
+        $this->capturingQueries = false;
+        [, $wallMs] = $this->executeWithOneRedirect($request, $profile, $bladeProfiler, $bladeRuntime, measureCpu: false);
 
-        $cpuBefore = self::processCpuMs();
-        $started = hrtime(true);
-        $response = $this->send($request);
-        $wallMs = (hrtime(true) - $started) / 1e6;
-        $cpuMs = max(0.0, self::processCpuMs() - $cpuBefore);
-        $this->refuseOutbound();
+        return $wallMs;
+    }
 
-        // One hop only — see the class docblock. A write is not followed: its
-        // redirect is the answer, and the next page is a GET of its own.
-        if ($response->isRedirection() && $request->method === 'GET') {
-            $location = (string) $response->headers->get('Location');
-            $next = parse_url($location, PHP_URL_PATH);
+    /**
+     * Audit HTML and precompute gzip bytes ONLY on the median representative run,
+     * and release duplicate raw HTML buffers on non-representative runs.
+     *
+     * @param  list<RequestMeasurement>  $runs
+     * @return list<RequestMeasurement>
+     */
+    private function finalizeRuns(array $runs): array
+    {
+        if ($runs === []) {
+            return [];
+        }
 
-            if (is_string($next) && $next !== '' && $next !== $path) {
-                $followed = $next;
-                // Outbound was missing from this reset, so a vendor call made
-                // by the REDIRECTING request was attributed to the target page.
-                // `vendor-bound` is a defect label that claims to be proof, and
-                // after a hop it was not.
-                $this->outbound->reset();
-                $this->records = [];
-                $profile->reset();
-                $bladeRuntime?->flushState();
-                $bladeProfiler->reset();
-                $cpuBefore = self::processCpuMs();
-                $started = hrtime(true);
-                $response = $this->send($request->withPath($next));
-                $wallMs = (hrtime(true) - $started) / 1e6;
-                $cpuMs = max(0.0, self::processCpuMs() - $cpuBefore);
-                $this->refuseOutbound();
+        $indices = array_keys($runs);
+        usort($indices, static fn (int $a, int $b): int => $runs[$a]->wallMs <=> $runs[$b]->wallMs);
+        $medianIdx = $indices[intdiv(count($indices), 2)];
+
+        /** @var array<string, bool> $htmlChecks */
+        $htmlChecks = $this->auditHtml ? config()->array('page-performance.html_checks', []) : [];
+
+        foreach ($runs as $idx => $run) {
+            if ($idx === $medianIdx) {
+                $audit = $this->auditHtml ? HtmlAuditor::audit($run->html, $htmlChecks) : null;
+                $runs[$idx] = $run->finalizeRepresentative($audit, $run->compressedBytes());
+            } else {
+                $runs[$idx] = $run->withoutHtmlBody();
             }
         }
 
+        return $runs;
+    }
+
+    private function once(MeasurableRequest $request, LivewireProfile $profile, BladeProfiler $bladeProfiler, ?BladeRuntime $bladeRuntime): RequestMeasurement
+    {
+        $this->capturingQueries = true;
+        [$response, $wallMs, $cpuMs, $followed] = $this->executeWithOneRedirect($request, $profile, $bladeProfiler, $bladeRuntime, measureCpu: true);
+        $this->capturingQueries = false;
+
         $body = $response->getContent();
         $html = is_string($body) ? $body : '';
-
-        /** @var array<string, bool> $htmlChecks */
-        $htmlChecks = config()->array('page-performance.html_checks', []);
-        $htmlAudit = $this->auditHtml ? HtmlAuditor::audit($html, $htmlChecks) : null;
 
         return new RequestMeasurement(
             status: $response->getStatusCode(),
@@ -254,10 +221,9 @@ final class PageMeasurer
             outbound: $this->outbound,
             cacheControl: (string) $response->headers->get('Cache-Control'),
             html: $html,
-            // Named so a row cannot silently report another URL's numbers.
             followedTo: $followed,
             childMs: $profile->childMilliseconds(),
-            htmlAudit: $htmlAudit,
+            htmlAudit: null,
             bladeProfile: $bladeProfiler->totalRenders() > 0 || $bladeProfiler->foldedCount() > 0
                 ? $bladeProfiler->toArray()
                 : [],
@@ -266,24 +232,70 @@ final class PageMeasurer
         );
     }
 
-    private static function processCpuMs(): float
-    {
-        if (! function_exists('getrusage')) {
-            return 0.0;
+    /**
+     * @return array{0: Response, 1: float, 2: float, 3: string|null}
+     */
+    private function executeWithOneRedirect(
+        MeasurableRequest $request,
+        LivewireProfile $profile,
+        BladeProfiler $bladeProfiler,
+        ?BladeRuntime $bladeRuntime,
+        bool $measureCpu,
+    ): array {
+        $path = $request->path;
+        $followed = null;
+        $this->listenOnce();
+        $this->resetRunState($profile, $bladeProfiler, $bladeRuntime);
+
+        $cpuBefore = $measureCpu ? self::processCpuMs() : 0.0;
+        $started = hrtime(true);
+        $response = $this->send($request);
+        $wallMs = (hrtime(true) - $started) / 1e6;
+        $cpuMs = $measureCpu ? max(0.0, self::processCpuMs() - $cpuBefore) : 0.0;
+        $this->refuseOutbound();
+
+        if ($response->isRedirection() && $request->method === 'GET') {
+            $location = (string) $response->headers->get('Location');
+            $next = parse_url($location, PHP_URL_PATH);
+
+            if (is_string($next) && $next !== '' && $next !== $path) {
+                $followed = $next;
+                $this->resetRunState($profile, $bladeProfiler, $bladeRuntime);
+                $cpuBefore = $measureCpu ? self::processCpuMs() : 0.0;
+                $started = hrtime(true);
+                $response = $this->send($request->withPath($next));
+                $wallMs = (hrtime(true) - $started) / 1e6;
+                $cpuMs = $measureCpu ? max(0.0, self::processCpuMs() - $cpuBefore) : 0.0;
+                $this->refuseOutbound();
+            }
         }
 
-        $ru = getrusage();
+        return [$response, $wallMs, $cpuMs, $followed];
+    }
+
+    private function resetRunState(LivewireProfile $profile, BladeProfiler $bladeProfiler, ?BladeRuntime $bladeRuntime): void
+    {
+        $profile->reset();
+        $bladeRuntime?->flushState();
+        $bladeProfiler->reset();
+        $this->records = [];
+        $this->outbound->reset();
+    }
+
+    private static function processCpuMs(): float
+    {
+        $ru = function_exists('getrusage') ? getrusage() : false;
 
         if (! is_array($ru)) {
             return 0.0;
         }
 
-        $uSec = is_int($ru['ru_utime.tv_sec'] ?? null) ? $ru['ru_utime.tv_sec'] : 0;
-        $uUsec = is_int($ru['ru_utime.tv_usec'] ?? null) ? $ru['ru_utime.tv_usec'] : 0;
-        $sSec = is_int($ru['ru_stime.tv_sec'] ?? null) ? $ru['ru_stime.tv_sec'] : 0;
-        $sUsec = is_int($ru['ru_stime.tv_usec'] ?? null) ? $ru['ru_stime.tv_usec'] : 0;
+        $sec = (is_int($ru['ru_utime.tv_sec'] ?? null) ? $ru['ru_utime.tv_sec'] : 0)
+            + (is_int($ru['ru_stime.tv_sec'] ?? null) ? $ru['ru_stime.tv_sec'] : 0);
+        $usec = (is_int($ru['ru_utime.tv_usec'] ?? null) ? $ru['ru_utime.tv_usec'] : 0)
+            + (is_int($ru['ru_stime.tv_usec'] ?? null) ? $ru['ru_stime.tv_usec'] : 0);
 
-        return ($uSec + $sSec) * 1_000.0 + ($uUsec + $sUsec) / 1_000.0;
+        return $sec * 1_000.0 + $usec / 1_000.0;
     }
 
     /**
@@ -353,6 +365,8 @@ final class PageMeasurer
      */
     private function callSite(): ?string
     {
+        $prefix = $this->basePathPrefix ??= base_path().'/';
+
         foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 40) as $frame) {
             $file = $frame['file'] ?? null;
             if (! is_string($file)) {
@@ -365,7 +379,7 @@ final class PageMeasurer
                 continue;
             }
 
-            return str_replace(base_path().'/', '', $file).':'.($frame['line'] ?? 0);
+            return str_replace($prefix, '', $file).':'.($frame['line'] ?? 0);
         }
 
         return null;

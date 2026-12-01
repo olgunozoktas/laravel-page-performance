@@ -112,7 +112,7 @@ final class TraceMiddleware
             ExternalBladeBridge::detachTracer();
         }
 
-        if ($this->shouldSkipResponse($request, $response)) {
+        if ($this->shouldSkipResponse($request, $response) || ! $recorder->hasEntries()) {
             return $response;
         }
 
@@ -123,13 +123,10 @@ final class TraceMiddleware
         $gzipBytes = is_string($compressed) ? strlen($compressed) : 0;
 
         $trace = $recorder->finalize($rawBytes, $gzipBytes, $compiler->isEnabled());
+        $traceId = $store->store($trace);
 
-        if ($recorder->hasEntries()) {
-            $traceId = $store->store($trace);
-
-            if (config()->boolean('page-performance.trace.inject_widget', true)) {
-                $this->injectWidget($response, $rawHtml, $trace, $traceId);
-            }
+        if (config()->boolean('page-performance.trace.inject_widget', true)) {
+            $this->injectWidget($response, $rawHtml, $trace, $traceId);
         }
 
         return $response;

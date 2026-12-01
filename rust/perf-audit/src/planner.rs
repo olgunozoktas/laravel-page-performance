@@ -1,7 +1,7 @@
 use crate::blade_parse::{
-    extract_directive_keys, has_directive_word, has_var_ref, has_word_call,
-    is_prop_pass_through_safe, split_raw_php_blocks, strip_blade_comments,
-    strip_meta_and_comments, strip_php_comments,
+    extract_directive_keys_from_clean, has_directive_word, has_var_ref, has_word_call,
+    is_prop_pass_through_safe, split_raw_php_blocks, strip_blade_comments, strip_meta_directives,
+    strip_php_comments,
 };
 use crate::matchers::strip_unblaze_and_comments;
 use std::collections::BTreeMap;
@@ -234,9 +234,11 @@ fn classify_file(file_path: &Path, root_dir: &Path, base_path: Option<&Path>) ->
         name = stripped.to_string();
     }
 
-    let props = extract_directive_keys(&source, "@props");
-    let aware = extract_directive_keys(&source, "@aware");
-    let no_comments = strip_php_comments(&strip_blade_comments(&source));
+    let no_blade = strip_blade_comments(&source);
+    let (template_no_php, _) = split_raw_php_blocks(&no_blade);
+    let props = extract_directive_keys_from_clean(&template_no_php, "@props");
+    let aware = extract_directive_keys_from_clean(&template_no_php, "@aware");
+    let no_comments = strip_php_comments(&no_blade);
     let stripped = strip_unblaze_and_comments(&no_comments);
 
     if has_var_ref(&stripped, "component") {
@@ -253,7 +255,7 @@ fn classify_file(file_path: &Path, root_dir: &Path, base_path: Option<&Path>) ->
     }
 
     let mut fold_reasons = collect_unsafe_fold_reasons(&stripped);
-    let (safe_props, unsafe_props) = classify_props(&source, &props);
+    let (safe_props, unsafe_props) = classify_props(&no_blade, &props);
 
     if !fold_reasons.is_empty() || !aware.is_empty() {
         if !aware.is_empty() {
@@ -334,12 +336,12 @@ fn collect_unsafe_fold_reasons(stripped: &str) -> Vec<String> {
     reasons
 }
 
-fn classify_props(source: &str, props: &[String]) -> (Vec<String>, Vec<String>) {
+fn classify_props(no_blade_comments: &str, props: &[String]) -> (Vec<String>, Vec<String>) {
     if props.is_empty() {
         return (Vec::new(), Vec::new());
     }
 
-    let body = strip_meta_and_comments(source);
+    let body = strip_meta_directives(no_blade_comments);
     let (template_only, php_blocks) = split_raw_php_blocks(&body);
     let mut safe = Vec::new();
     let mut unsafe_list = Vec::new();
@@ -359,8 +361,12 @@ fn collect_blade_files(dir: &Path, out: &mut Vec<PathBuf>) {
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-        if path.is_dir() {
+        let is_dir = ft.is_dir() || (ft.is_symlink() && path.is_dir());
+        if is_dir {
             collect_blade_files(&path, out);
         } else if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".blade.php")) {
             out.push(path);

@@ -1,40 +1,92 @@
 use crate::matchers::contains_ascii_icase;
 use crate::rules::Finding;
 
-pub fn scan_extra(rel: &str, lines: &[&str], is_blade: bool, in_php_class: bool, out: &mut Vec<Finding>) {
+pub fn scan_extra(
+    rel: &str,
+    source: &str,
+    cached_lines: Option<&[&str]>,
+    is_blade: bool,
+    in_php_class: bool,
+    out: &mut Vec<Finding>,
+) {
+    let mut owned_lines: Option<Vec<&str>> = None;
+
     if is_blade {
-        scan_blade_extra(rel, lines, out);
+        let has_livewire_tag = source.contains("<livewire:") || source.contains("@livewire(");
+        let has_scroll_or_resize =
+            contains_ascii_icase(source, "scroll") || contains_ascii_icase(source, "resize");
+        let has_svg = contains_ascii_icase(source, "<svg");
+        let has_x_slot = source.contains("<x-slot");
+
+        if has_livewire_tag || has_scroll_or_resize || has_svg || has_x_slot {
+            let lines = cached_lines.unwrap_or_else(|| {
+                owned_lines.get_or_insert_with(|| source.lines().collect()).as_slice()
+            });
+            scan_blade_extra(
+                rel,
+                lines,
+                out,
+                has_livewire_tag,
+                has_scroll_or_resize,
+                has_svg,
+                has_x_slot,
+            );
+        }
     }
-    if in_php_class {
+
+    if in_php_class
+        && (source.contains("function render")
+            || source.contains("::all(")
+            || source.contains("->get()"))
+    {
+        let lines = cached_lines.unwrap_or_else(|| {
+            owned_lines.get_or_insert_with(|| source.lines().collect()).as_slice()
+        });
         scan_livewire_php_extra(rel, lines, out);
     }
 }
 
-fn scan_blade_extra(rel: &str, lines: &[&str], out: &mut Vec<Finding>) {
+fn scan_blade_extra(
+    rel: &str,
+    lines: &[&str],
+    out: &mut Vec<Finding>,
+    has_livewire_tag: bool,
+    has_scroll_or_resize: bool,
+    has_svg: bool,
+    has_x_slot: bool,
+) {
+    let track_loops = has_livewire_tag || has_svg;
     let mut loop_depth: usize = 0;
     let mut cond_depth: usize = 0;
 
     for (idx, &line) in lines.iter().enumerate() {
         let n = idx + 1;
 
-        if line.contains("@for") && has_blade_loop_open(line) {
-            loop_depth += 1;
-        }
-        if line.contains("@endfor") && has_blade_loop_close(line) {
-            loop_depth = loop_depth.saturating_sub(1);
+        if track_loops {
+            if line.contains("@for") && has_blade_loop_open(line) {
+                loop_depth += 1;
+            }
+            if line.contains("@endfor") && has_blade_loop_close(line) {
+                loop_depth = loop_depth.saturating_sub(1);
+            }
         }
 
-        if (line.contains("@if") || line.contains("@unless")) && has_cond_open(line) {
-            cond_depth += 1;
-        }
-        if (line.contains("@endif") || line.contains("@endunless")) && has_cond_close(line) {
-            cond_depth = cond_depth.saturating_sub(1);
+        if has_x_slot {
+            if (line.contains("@if") || line.contains("@unless")) && has_cond_open(line) {
+                cond_depth += 1;
+            }
+            if (line.contains("@endif") || line.contains("@endunless")) && has_cond_close(line) {
+                cond_depth = cond_depth.saturating_sub(1);
+            }
         }
 
         // 1. livewire-unkeyed-loop
-        if loop_depth > 0 && (line.contains("<livewire:") || line.contains("@livewire(")) {
-            let window = join_window(lines, idx, 2);
-            if !window.contains(":key") && !window.contains("wire:key") && !window.contains("key(") {
+        if has_livewire_tag && loop_depth > 0 && (line.contains("<livewire:") || line.contains("@livewire(")) {
+            let end = (idx + 2).min(lines.len().saturating_sub(1));
+            let has_key = lines[idx..=end]
+                .iter()
+                .any(|l| l.contains(":key") || l.contains("wire:key") || l.contains("key("));
+            if !has_key {
                 out.push(Finding {
                     file: rel.to_string(),
                     line: n,
@@ -48,7 +100,8 @@ fn scan_blade_extra(rel: &str, lines: &[&str], out: &mut Vec<Finding>) {
         }
 
         // 4. alpine-unthrottled-scroll-resize
-        if (contains_ascii_icase(line, "scroll") || contains_ascii_icase(line, "resize"))
+        if has_scroll_or_resize
+            && (contains_ascii_icase(line, "scroll") || contains_ascii_icase(line, "resize"))
             && has_unthrottled_scroll_or_resize(line)
         {
             out.push(Finding {
@@ -63,9 +116,10 @@ fn scan_blade_extra(rel: &str, lines: &[&str], out: &mut Vec<Finding>) {
         }
 
         // 5. blade-inline-svg-in-loop
-        if loop_depth > 0 && contains_ascii_icase(line, "<svg") {
-            let window = join_window(lines, idx, 3);
-            if !contains_ascii_icase(&window, "<use") && !contains_ascii_icase(line, "data-no-sprite") {
+        if has_svg && loop_depth > 0 && contains_ascii_icase(line, "<svg") {
+            let end = (idx + 3).min(lines.len().saturating_sub(1));
+            let has_use = lines[idx..=end].iter().any(|l| contains_ascii_icase(l, "<use"));
+            if !has_use && !contains_ascii_icase(line, "data-no-sprite") {
                 out.push(Finding {
                     file: rel.to_string(),
                     line: n,
@@ -79,7 +133,7 @@ fn scan_blade_extra(rel: &str, lines: &[&str], out: &mut Vec<Finding>) {
         }
 
         // 6. blade-fold-conditional-slot
-        if cond_depth > 0 && line.contains("<x-slot") {
+        if has_x_slot && cond_depth > 0 && line.contains("<x-slot") {
             out.push(Finding {
                 file: rel.to_string(),
                 line: n,
@@ -119,12 +173,12 @@ fn scan_livewire_php_extra(rel: &str, lines: &[&str], out: &mut Vec<Finding>) {
 
         if !in_render && line.contains("function render") && has_render_signature(line) {
             in_render = true;
-            brace_depth = count_char(line, '{') - count_char(line, '}');
+            brace_depth = count_char(line, b'{') - count_char(line, b'}');
             continue;
         }
 
         if in_render {
-            brace_depth += count_char(line, '{') - count_char(line, '}');
+            brace_depth += count_char(line, b'{') - count_char(line, b'}');
 
             let trimmed = line.trim_start();
             if !trimmed.starts_with("//")
@@ -152,13 +206,8 @@ fn scan_livewire_php_extra(rel: &str, lines: &[&str], out: &mut Vec<Finding>) {
     }
 }
 
-fn join_window(lines: &[&str], start: usize, ahead: usize) -> String {
-    let end = (start + ahead).min(lines.len().saturating_sub(1));
-    lines[start..=end].join("\n")
-}
-
-fn count_char(s: &str, ch: char) -> isize {
-    s.chars().filter(|&c| c == ch).count() as isize
+fn count_char(s: &str, ch: u8) -> isize {
+    s.as_bytes().iter().filter(|&&b| b == ch).count() as isize
 }
 
 fn has_blade_loop_open(line: &str) -> bool {

@@ -1,16 +1,23 @@
 /// Pure Blade directive, `@props` / `@aware`, comment, and raw PHP block
 /// parsing helpers shared by the Rust `perf-audit --plan` analyzer.
 
+use std::borrow::Cow;
+
 pub fn has_var_ref(text: &str, var: &str) -> bool {
-    let needle = format!("${}", var);
+    let bytes = text.as_bytes();
+    let var_bytes = var.as_bytes();
     let mut offset = 0;
-    while let Some(pos) = text[offset..].find(&needle) {
-        let end = offset + pos + needle.len();
-        let next = text[end..].chars().next();
-        if !next.is_some_and(|c| c.is_alphanumeric() || c == '_') {
-            return true;
+    while let Some(pos) = text[offset..].find('$') {
+        let start = offset + pos + 1;
+        let end = start + var_bytes.len();
+        if end <= bytes.len() && &bytes[start..end] == var_bytes {
+            let next_ok = end >= bytes.len()
+                || !matches!(bytes[end], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_');
+            if next_ok {
+                return true;
+            }
         }
-        offset = end;
+        offset = start;
     }
     false
 }
@@ -54,7 +61,10 @@ pub fn has_word_call(text: &str, func: &str) -> bool {
     false
 }
 
-pub fn strip_php_comments(source: &str) -> String {
+pub fn strip_php_comments(source: &str) -> Cow<'_, str> {
+    if !source.contains("//") && !source.contains("/*") {
+        return Cow::Borrowed(source);
+    }
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
     let mut i = 0;
@@ -82,7 +92,7 @@ pub fn strip_php_comments(source: &str) -> String {
         out.push(ch);
         i += ch.len_utf8();
     }
-    out
+    Cow::Owned(out)
 }
 
 pub fn is_prop_pass_through_safe(prop: &str, template_only: &str, php_blocks: &str) -> bool {
@@ -138,8 +148,7 @@ fn appears_in_component_tag(template: &str, prop: &str) -> bool {
     false
 }
 
-pub fn extract_directive_keys(source: &str, directive: &str) -> Vec<String> {
-    let clean = strip_comments_and_php(source);
+pub fn extract_directive_keys_from_clean(clean: &str, directive: &str) -> Vec<String> {
     let Some(pos) = clean.find(directive) else {
         return Vec::new();
     };
@@ -148,7 +157,7 @@ pub fn extract_directive_keys(source: &str, directive: &str) -> Vec<String> {
         return Vec::new();
     };
     let open = pos + directive.len() + open_rel;
-    let Some(close) = find_matching_paren(&clean, open) else {
+    let Some(close) = find_matching_paren(clean, open) else {
         return Vec::new();
     };
     parse_php_array_keys(&clean[open + 1..close])
@@ -231,14 +240,15 @@ fn parse_php_array_keys(expr: &str) -> Vec<String> {
     keys
 }
 
-pub fn strip_comments_and_php(source: &str) -> String {
-    let without_comments = strip_blade_comments(source);
-    let (template_only, _) = split_raw_php_blocks(&without_comments);
-    template_only
-}
-
-pub fn strip_meta_and_comments(source: &str) -> String {
-    let mut out = strip_blade_comments(source);
+pub fn strip_meta_directives(no_blade_comments: &str) -> Cow<'_, str> {
+    if !no_blade_comments.contains("@props")
+        && !no_blade_comments.contains("@aware")
+        && !no_blade_comments.contains("@perf")
+        && !no_blade_comments.contains("@blaze")
+    {
+        return Cow::Borrowed(no_blade_comments);
+    }
+    let mut out = no_blade_comments.to_string();
     for dir in ["@props", "@aware", "@perf", "@blaze"] {
         while let Some(pos) = out.find(dir) {
             let after_dir = pos + dir.len();
@@ -254,10 +264,13 @@ pub fn strip_meta_and_comments(source: &str) -> String {
             out.replace_range(pos..after_dir, "");
         }
     }
-    out
+    Cow::Owned(out)
 }
 
-pub fn strip_blade_comments(source: &str) -> String {
+pub fn strip_blade_comments(source: &str) -> Cow<'_, str> {
+    if !source.contains("{{--") {
+        return Cow::Borrowed(source);
+    }
     let mut out = String::with_capacity(source.len());
     let mut cursor = 0;
     while let Some(rel) = source[cursor..].find("{{--") {
@@ -266,14 +279,17 @@ pub fn strip_blade_comments(source: &str) -> String {
         if let Some(end_rel) = source[start + 4..].find("--}}") {
             cursor = start + 4 + end_rel + 4;
         } else {
-            return out;
+            return Cow::Owned(out);
         }
     }
     out.push_str(&source[cursor..]);
-    out
+    Cow::Owned(out)
 }
 
-pub fn split_raw_php_blocks(source: &str) -> (String, String) {
+pub fn split_raw_php_blocks(source: &str) -> (Cow<'_, str>, String) {
+    if !source.contains("@php") && !source.contains("<?") {
+        return (Cow::Borrowed(source), String::new());
+    }
     let mut template = String::with_capacity(source.len());
     let mut php = String::new();
     let mut cursor = 0;
@@ -312,7 +328,7 @@ pub fn split_raw_php_blocks(source: &str) -> (String, String) {
             break;
         }
     }
-    (template, php)
+    (Cow::Owned(template), php)
 }
 
 fn find_matching_paren(text: &str, open_idx: usize) -> Option<usize> {

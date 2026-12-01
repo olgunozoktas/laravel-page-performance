@@ -38,7 +38,58 @@ final readonly class RequestMeasurement
         public array $bladeProfile = [],
         public float $cpuMs = 0.0,
         public float $peakMemoryMb = 0.0,
+        public ?int $precomputedCompressedBytes = null,
     ) {}
+
+    public function finalizeRepresentative(?HtmlAuditResult $htmlAudit, int $compressedBytes): self
+    {
+        return new self(
+            status: $this->status,
+            wallMs: $this->wallMs,
+            livewireMs: $this->livewireMs,
+            queries: $this->queries,
+            snapshots: $this->snapshots,
+            components: $this->components,
+            bytes: $this->bytes,
+            outbound: $this->outbound,
+            cacheControl: $this->cacheControl,
+            html: $this->html,
+            followedTo: $this->followedTo,
+            childMs: $this->childMs,
+            htmlAudit: $htmlAudit,
+            bladeProfile: $this->bladeProfile,
+            cpuMs: $this->cpuMs,
+            peakMemoryMb: $this->peakMemoryMb,
+            precomputedCompressedBytes: $compressedBytes,
+        );
+    }
+
+    public function withoutHtmlBody(): self
+    {
+        if ($this->html === '') {
+            return $this;
+        }
+
+        return new self(
+            status: $this->status,
+            wallMs: $this->wallMs,
+            livewireMs: $this->livewireMs,
+            queries: $this->queries,
+            snapshots: $this->snapshots,
+            components: $this->components,
+            bytes: $this->bytes,
+            outbound: $this->outbound,
+            cacheControl: $this->cacheControl,
+            html: '',
+            followedTo: $this->followedTo,
+            childMs: $this->childMs,
+            htmlAudit: $this->htmlAudit,
+            bladeProfile: $this->bladeProfile,
+            cpuMs: $this->cpuMs,
+            peakMemoryMb: $this->peakMemoryMb,
+            precomputedCompressedBytes: $this->precomputedCompressedBytes,
+        );
+    }
 
     /**
      * What the visitor actually downloads.
@@ -62,6 +113,10 @@ final readonly class RequestMeasurement
      */
     public function compressedBytes(): int
     {
+        if ($this->precomputedCompressedBytes !== null) {
+            return $this->precomputedCompressedBytes;
+        }
+
         $encoded = gzencode($this->html, 6);
 
         return $encoded === false ? $this->bytes : strlen($encoded);

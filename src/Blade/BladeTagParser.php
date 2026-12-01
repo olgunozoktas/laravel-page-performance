@@ -355,6 +355,14 @@ final readonly class BladeTagParser
      */
     private static function protectedRanges(string $template): array
     {
+        if (
+            ! str_contains($template, '{{--') && ! str_contains($template, '@verbatim')
+            && ! str_contains($template, '@php') && ! str_contains($template, '<?')
+            && stripos($template, '<script') === false && stripos($template, '<style') === false
+        ) {
+            return [];
+        }
+
         $pattern = '/\{\{--.*?--\}\}|@verbatim\b.*?@endverbatim|@php\b(?:\s*\(.*?\))?.*?@endphp|<\?(?:php|=).*?\?>|<script\b[^>]*>.*?<\/script>|<style\b[^>]*>.*?<\/style>/is';
         $ranges = [];
 
@@ -372,6 +380,10 @@ final readonly class BladeTagParser
      */
     private static function protectedEndAt(array $ranges, int $offset): ?int
     {
+        if ($ranges === []) {
+            return null;
+        }
+
         foreach ($ranges as [$start, $end]) {
             if ($offset >= $start && $offset < $end) {
                 return $end;

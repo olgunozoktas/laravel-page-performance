@@ -18,17 +18,29 @@ use PhpToken;
  * 2. `@aware` / `@props` inside `@php` or PHP comments:
  *    uses {@see DirectiveParser} so comment text never triggers compilation errors.
  */
-final readonly class BladeWrapper
+final class BladeWrapper
 {
+    /** @var array<string, string> */
+    private static array $functionNameCache = [];
+
     public function __construct(
-        private LaravelBladeCompiler $blade,
+        private readonly LaravelBladeCompiler $blade,
     ) {}
 
     public static function functionName(string $path): string
     {
-        $real = realpath($path);
+        if (isset(self::$functionNameCache[$path])) {
+            return self::$functionNameCache[$path];
+        }
 
-        return 'perf_blade_'.hash('xxh128', $real !== false ? $real : $path);
+        $real = realpath($path);
+        $name = 'perf_blade_'.hash('xxh128', $real !== false ? $real : $path);
+
+        if ($real !== false) {
+            self::$functionNameCache[$path] = $name;
+        }
+
+        return $name;
     }
 
     public function wrap(
