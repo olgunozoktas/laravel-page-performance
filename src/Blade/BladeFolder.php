@@ -4,18 +4,23 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance\Blade;
 
+use Illuminate\Support\Str;
 use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
-use Illuminate\View\ComponentSlot;
 use Throwable;
 
 /**
- * Compile-time static HTML folder for pure anonymous Blade components.
+ * Compile-time HTML folder for pure anonymous Blade components.
  *
  * Evaluates a component ONCE during view compilation and emits static HTML
  * directly into the parent template (zero runtime component overhead).
- * Supports `@unblaze(scope: [...]) ... @endunblaze` dynamic islands and
- * guards against unsafe global/session/auth/time/random state via
- * {@see FoldSafetyChecker}.
+ * Supports:
+ * - Dynamic pass-through attributes and dynamic slots via {@see FoldPlaceholderEngine}.
+ * - Selective `safe: [...]` / `unsafe: [...]` declarations (`*`, `slot`, `attributes`,
+ *   named slots, and prop names) plus optional static {@see FoldSafePropAnalyzer} inference.
+ * - `@unblaze(scope: [...]) ... @endunblaze` dynamic islands (including dynamic props in scope).
+ * - `@verbatim ... @endverbatim` preservation so client-side mustache templates survive folding.
+ * - Automatic dependency recording via {@see FoldManifest} and 15+ unsafe state guards via
+ *   {@see FoldSafetyChecker}.
  */
 final readonly class BladeFolder
 {
@@ -23,14 +28,21 @@ final readonly class BladeFolder
 
     private const string UNBLAZE_MARKER_SUFFIX = '__-->';
 
+    private const string VERBATIM_MARKER_PREFIX = '<!--__PERF_VERBATIM_';
+
+    private const string VERBATIM_MARKER_SUFFIX = '__-->';
+
     public function __construct(
         private LaravelBladeCompiler $blade,
         private BladeRuntime $runtime,
         private bool $strict = false,
+        private bool $autoSafeFold = false,
+        private ?FoldManifest $manifest = null,
     ) {}
 
     /**
-     * Attempt to fold `$tag` into static HTML (with optional `@unblaze` PHP islands).
+     * Attempt to fold `$tag` into static HTML (with reversible dynamic placeholders
+     * and `@unblaze` PHP islands).
      *
      * Returns null when the call cannot be folded safely (so the caller falls
      * back to the compiled PHP function). Throws {@see UnsafeFoldException}
@@ -46,6 +58,7 @@ final readonly class BladeFolder
         DirectiveParser $parsed,
         array $safe = [],
         array $unsafe = [],
+        bool $hasAwareDescendants = false,
     ): ?string {
         $reasons = FoldSafetyChecker::unsafeFoldReasons($source);
 
@@ -57,15 +70,18 @@ final readonly class BladeFolder
             return null;
         }
 
-        if (! $this->canFoldCall($tag, $parsed, $safe, $unsafe)) {
+        if (! $this->canFoldCall($tag, $source, $parsed, $safe, $unsafe)) {
             return null;
         }
 
-        // Preserve `@unblaze` islands before compile-time rendering.
-        [$foldSource, $unblazeBlocks] = $this->extractUnblazeBlocks($source);
+        // Preserve `@verbatim` and `@unblaze` blocks before compile-time rendering.
+        [$foldSource, $verbatimBlocks] = $this->extractVerbatimBlocks($source);
+        [$foldSource, $unblazeBlocks] = $this->extractUnblazeBlocks($foldSource);
+
+        $engine = new FoldPlaceholderEngine;
 
         try {
-            $rendered = $this->renderStatic($foldSource, $path, $tag);
+            $rendered = $this->renderWithPlaceholders($foldSource, $path, $tag, $engine);
         } catch (Throwable $error) {
             if ($this->strict) {
                 throw new UnsafeFoldException(
@@ -78,6 +94,10 @@ final readonly class BladeFolder
         }
 
         $restored = $this->restoreUnblazeBlocks($rendered, $unblazeBlocks);
+        $restored = $engine->restore($restored, $tag, $hasAwareDescendants);
+        $restored = $this->restoreVerbatimBlocks($restored, $verbatimBlocks);
+
+        $this->manifest?->recordFolded($tag->name, $path);
 
         if ($this->runtime->profiler() !== null) {
             $this->runtime->profiler()->recordFolded();
@@ -90,18 +110,33 @@ final readonly class BladeFolder
      * @param  list<string>  $safe
      * @param  list<string>  $unsafe
      */
-    private function canFoldCall(ComponentTag $tag, DirectiveParser $parsed, array $safe, array $unsafe): bool
-    {
-        // Components using @aware depend on parent runtime state and cannot fold statically.
-        if ($parsed->aware !== []) {
+    private function canFoldCall(
+        ComponentTag $tag,
+        string $source,
+        DirectiveParser $parsed,
+        array $safe,
+        array $unsafe,
+    ): bool {
+        if ($tag->hasConditionalSlots || $tag->hasRawPhpAttributes) {
             return false;
         }
 
-        if ($tag->hasRawPhpAttributes) {
+        // Components using @aware depend on parent runtime state unless explicitly forced with safe: ['*'].
+        if ($parsed->aware !== [] && ! in_array('*', $safe, true)) {
             return false;
         }
 
-        // Every attribute must be static (or declared safe and not unsafe).
+        // Dynamic slot attributes cannot be reconstructed safely at compile time.
+        foreach ($tag->namedSlots as $slot) {
+            foreach ($slot['attributes'] as $slotAttr) {
+                if ($slotAttr['bound'] || $slotAttr['short'] || $slotAttr['rawAttr'] || ComponentTag::containsDynamicBlade($slotAttr['value'])) {
+                    return false;
+                }
+            }
+        }
+
+        $dynamicAttributes = [];
+
         foreach ($tag->attributes as $attr) {
             if ($attr['rawAttr']) {
                 return false;
@@ -110,33 +145,136 @@ final readonly class BladeFolder
             $isDynamic = $attr['bound'] || $attr['short'] || ComponentTag::containsDynamicBlade($attr['value']);
 
             if ($isDynamic) {
-                if (in_array($attr['name'], $unsafe, true) || in_array('*', $unsafe, true)) {
+                if ($attr['name'] === 'attributes') {
                     return false;
                 }
 
-                // Dynamic attributes cannot be evaluated at compile time without runtime PHP values.
-                return false;
+                $dynamicAttributes[] = $attr;
             }
         }
 
-        // Slot bodies must be static HTML (no nested dynamic Blade or uncompiled <x-...> tags).
-        if (ComponentTag::containsDynamicBlade($tag->defaultSlot) || str_contains($tag->defaultSlot, '<x-')) {
+        if (in_array('*', $safe, true)) {
+            return true;
+        }
+
+        $hasAnySlot = $tag->hasAnySlotContent();
+
+        if (in_array('*', $unsafe, true) && ($dynamicAttributes !== [] || $hasAnySlot)) {
             return false;
         }
 
-        foreach ($tag->namedSlots as $slot) {
-            if (ComponentTag::containsDynamicBlade($slot['body']) || str_contains($slot['body'], '<x-')) {
+        if (in_array('slot', $unsafe, true)) {
+            if (isset($tag->namedSlots['slot']) || trim($tag->defaultSlot) !== '') {
                 return false;
             }
+        }
 
-            foreach ($slot['attributes'] as $slotAttr) {
-                if ($slotAttr['bound'] || $slotAttr['short'] || $slotAttr['rawAttr'] || ComponentTag::containsDynamicBlade($slotAttr['value'])) {
-                    return false;
+        $propNames = array_keys($parsed->props);
+        $awareNames = array_keys($parsed->aware);
+
+        $unsafeSet = array_merge($propNames, $awareNames, $unsafe);
+
+        if (in_array('attributes', $unsafe, true)) {
+            foreach ($tag->attributes as $attr) {
+                $camel = Str::camel($attr['name']);
+
+                if (! in_array($attr['name'], $propNames, true) && ! in_array($camel, $propNames, true)) {
+                    $unsafeSet[] = $attr['name'];
+                    $unsafeSet[] = $camel;
                 }
+            }
+        }
+
+        // Apply auto-safe inference only for props not explicitly listed in `unsafe`.
+        $effectiveSafe = $safe;
+
+        if ($this->autoSafeFold && $parsed->props !== []) {
+            foreach (FoldSafePropAnalyzer::safeProps($source, $parsed->props) as $inferredProp) {
+                if (! in_array($inferredProp, $unsafe, true) && ! in_array(Str::kebab($inferredProp), $unsafe, true)) {
+                    $effectiveSafe[] = $inferredProp;
+                }
+            }
+        }
+
+        $safeLookup = [];
+
+        foreach ($effectiveSafe as $safeName) {
+            $safeLookup[$safeName] = true;
+            $safeLookup[Str::camel($safeName)] = true;
+            $safeLookup[Str::kebab($safeName)] = true;
+        }
+
+        $unsafeLookup = [];
+
+        foreach ($unsafeSet as $name) {
+            if (isset($safeLookup[$name]) || isset($safeLookup[Str::camel($name)])) {
+                continue;
+            }
+
+            $unsafeLookup[$name] = true;
+            $unsafeLookup[Str::camel($name)] = true;
+            $unsafeLookup[Str::kebab($name)] = true;
+        }
+
+        foreach ($dynamicAttributes as $attr) {
+            if (isset($unsafeLookup[$attr['name']]) || isset($unsafeLookup[Str::camel($attr['name'])])) {
+                return false;
+            }
+        }
+
+        foreach (array_keys($tag->namedSlots) as $slotName) {
+            if (isset($unsafeLookup[$slotName]) || isset($unsafeLookup[Str::camel($slotName)])) {
+                return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * @return array{0: string, 1: array<int, string>}
+     */
+    private function extractVerbatimBlocks(string $source): array
+    {
+        if (! str_contains($source, '@verbatim')) {
+            return [$source, []];
+        }
+
+        $blocks = [];
+        $index = 0;
+
+        $replaced = preg_replace_callback(
+            '/@verbatim\b.*?@endverbatim\b/s',
+            static function (array $m) use (&$blocks, &$index): string {
+                $id = $index++;
+                $blocks[$id] = $m[0];
+
+                return self::VERBATIM_MARKER_PREFIX.$id.self::VERBATIM_MARKER_SUFFIX;
+            },
+            $source,
+        ) ?? $source;
+
+        return [$replaced, $blocks];
+    }
+
+    /**
+     * @param  array<int, string>  $blocks
+     */
+    private function restoreVerbatimBlocks(string $html, array $blocks): string
+    {
+        if ($blocks === []) {
+            return $html;
+        }
+
+        foreach ($blocks as $id => $rawVerbatim) {
+            $html = str_replace(
+                self::VERBATIM_MARKER_PREFIX.$id.self::VERBATIM_MARKER_SUFFIX,
+                $rawVerbatim,
+                $html,
+            );
+        }
+
+        return $html;
     }
 
     /**
@@ -176,38 +314,26 @@ final readonly class BladeFolder
         return [$replaced, $blocks];
     }
 
-    private function renderStatic(string $source, string $path, ComponentTag $tag): string
-    {
+    private function renderWithPlaceholders(
+        string $source,
+        string $path,
+        ComponentTag $tag,
+        FoldPlaceholderEngine $engine,
+    ): string {
         $wrapper = new BladeWrapper($this->blade);
         $functionName = '__perf_fold_'.hash('xxh128', $path.'|'.$source);
         $php = $wrapper->wrap($source, $path, folding: true, customFunctionName: $functionName);
 
-        // Strip leading `<?php` so we can evaluate the isolated compile-time function safely.
         $code = preg_replace('/^\s*<\?php\b/', '', $php) ?? $php;
 
         if (! function_exists($functionName)) {
             eval($code);
         }
 
-        $attributes = [];
+        [$data, $attributes, $slots] = $engine->prepareInputs($tag);
 
-        foreach ($tag->attributes as $attr) {
-            $attributes[$attr['name']] = $attr['boolean'] ? true : $attr['value'];
-        }
-
-        $slots = [
-            'slot' => new ComponentSlot($tag->defaultSlot),
-        ];
-
-        foreach ($tag->namedSlots as $slotName => $slotData) {
-            $slotAttrs = [];
-
-            foreach ($slotData['attributes'] as $slotAttr) {
-                $slotAttrs[$slotAttr['name']] = $slotAttr['boolean'] ? true : $slotAttr['value'];
-            }
-
-            $slots[$slotName] = new ComponentSlot($slotData['body'], $slotAttrs);
-        }
+        $previousFolding = $this->runtime->isFolding();
+        $this->runtime->setFolding(true);
 
         ob_start();
 
@@ -216,13 +342,15 @@ final readonly class BladeFolder
                 throw new UnsafeFoldException(sprintf('Compiled fold function [%s] is not callable.', $functionName));
             }
 
-            $functionName($this->runtime, [], $attributes, $slots, null);
+            $functionName($this->runtime, $data, $attributes, $slots, null);
 
             return (string) ob_get_clean();
         } catch (Throwable $e) {
             ob_end_clean();
 
             throw $e;
+        } finally {
+            $this->runtime->setFolding($previousFolding);
         }
     }
 

@@ -142,9 +142,24 @@ return [
         'enabled' => env('PAGE_PERFORMANCE_BLADE_ENABLED', true),
         'auto_vendor_anonymous' => false,
         'minify_whitespace' => false,
+        'auto_safe_fold' => false,
+        'watch_folded' => null,
+        'debug' => env('PAGE_PERFORMANCE_DEBUG', false),
         'memo_limit' => 2_048,
         'strict_fold' => false,
         'paths' => [],
+    ],
+
+    /*
+     * Unified local/debug Blade + SQL + Memory flame-chart tracer settings
+     * (active only when `blade.debug` or `PagePerformance::debug()` is enabled).
+     */
+    'trace' => [
+        'path' => storage_path('perf-traces'),
+        'max_files' => 100,
+        'ttl_hours' => 24,
+        'inject_widget' => true,
+        'allow_in_production' => false,
     ],
 
     /*

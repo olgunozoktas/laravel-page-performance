@@ -20,6 +20,8 @@ final readonly class AttributePhpEmitter
 
         $entries = [];
         $hasMerge = false;
+        /** @var array<string, int> $appendableIndex */
+        $appendableIndex = [];
 
         foreach ($attributes as $attr) {
             if ($attr['rawAttr']) {
@@ -39,9 +41,29 @@ final readonly class AttributePhpEmitter
                 $valPhp = self::compileInterpolatedString($attr['value']);
             }
 
+            // Combine duplicate `class` or `style` attributes on the same tag (e.g. `class="base" @class([...])`).
+            if (! $hasMerge && ($attr['name'] === 'class' || $attr['name'] === 'style') && isset($appendableIndex[$attr['name']])) {
+                $idx = $appendableIndex[$attr['name']];
+                $prevEntry = $entries[$idx];
+                $prefix = $key.' => ';
+                $prevVal = str_starts_with($prevEntry, $prefix) ? substr($prevEntry, strlen($prefix)) : "''";
+
+                $combined = $attr['name'] === 'style'
+                    ? sprintf("trim(rtrim((string) (%s), ';') . '; ' . (string) (%s))", $prevVal, $valPhp)
+                    : sprintf("trim((string) (%s) . ' ' . (string) (%s))", $prevVal, $valPhp);
+
+                $entries[$idx] = sprintf('%s => %s', $key, $combined);
+
+                continue;
+            }
+
             if ($hasMerge) {
                 $entries[] = sprintf('[%s => %s]', $key, $valPhp);
             } else {
+                if ($attr['name'] === 'class' || $attr['name'] === 'style') {
+                    $appendableIndex[$attr['name']] = count($entries);
+                }
+
                 $entries[] = sprintf('%s => %s', $key, $valPhp);
             }
         }

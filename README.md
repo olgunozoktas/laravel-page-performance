@@ -64,12 +64,46 @@ Register component directories in `AppServiceProvider::boot()` (or in `config/pa
 use Olgun\PagePerformance\PagePerformance;
 
 PagePerformance::optimize()
+    ->autoSafeFold(true)        // auto-detect echo-only @props safe for dynamic compile-time folding
+    ->minifyWhitespace(true)    // compile-time structural HTML compaction (zero runtime CPU)
     ->in(resource_path('views/components'))
     ->in(resource_path('views/components/icons'), memo: true)
     ->in(resource_path('views/components/static'), fold: true)
-    ->includeVendorAnonymous()
-    ->minifyWhitespace(true); // optional compile-time structural HTML compaction (zero runtime CPU)
+    ->includeVendorAnonymous();
 ```
+
+### Dynamic pass-through folding & auto-safe prop inference
+
+Compile-time folding works even when components receive **dynamic pass-through attributes** (`:id="$id"`, `:disabled="$flag"`, `:wire:loading="$loading"`, `data-note="Hi {{ $name }}"`) and **dynamic slots** (`{{ $body }}`, `<x-slot:header>{{ $title }}</x-slot:header>`):
+
+- Pass-through attributes and slots fold via reversible compile-time placeholders with exact HTML/Livewire/Alpine boolean semantics (`wire:*` and `x-data` emit `""` when `true`, standard boolean attributes emit their key name, `false`/`null` omit the attribute) and HTML escaping.
+- Declare `@perf(fold: true, safe: ['title'])` or `@perf(fold: true, unsafe: ['attributes', 'slot'])` for explicit control, or enable `->autoSafeFold(true)` to let `FoldSafePropAnalyzer` infer echo-only `@props` automatically without manual `safe: [...]` lists.
+- `@unblaze(scope: ['title' => $title])` works with dynamic folded props in scope, `@verbatim` blocks survive folding intact, conditional slots (`@if (...) <x-slot:...> @endif`) automatically fall back to compiled functions, and static-starting folded HTML emits **zero runtime `ob_start()` / `ltrim()` overhead**.
+- **Automatic fold dependency invalidation (debug/local only):** `FoldManifest` records folded child paths and mtimes in the first 4 KB header of compiled parent views so editing a folded child automatically recompiles parent views in local/debug mode — with **zero** wildcard `View::composer('*')` overhead in production.
+
+### Auto-optimization advisor (`perf:blade-plan`)
+
+Scan your anonymous Blade components and generate an optimal `PagePerformance::optimize()` configuration automatically:
+
+```bash
+php artisan perf:blade-plan                 # classify fold / memo / compile / exclude per directory
+php artisan perf:blade-plan --detail        # inspect auto-detected safe props and reasons per component
+php artisan perf:blade-plan --include-vendor
+php artisan perf:blade-plan --json
+```
+
+### Unified Blade + SQL + Memory Flame-Chart Profiler (`perf:trace:*`)
+
+Enable local/debug tracing via `PagePerformance::debug()` or `PAGE_PERFORMANCE_DEBUG=true` (refuses production by default; zero runtime overhead when disabled) to record hierarchical component spans correlated with SQL query counts, duplicate SQL queries, peak memory, and raw/gzip HTML bytes:
+
+```bash
+php artisan perf:trace:list                 # list recent traces (Render, Total, SQL, Peak RAM, Wire KB)
+php artisan perf:trace:show --tree          # inspect the latest trace with an ASCII flame tree & hints
+php artisan perf:trace:show <id> --json     # export a specific trace payload
+php artisan perf:trace:clear                # clear stored traces
+```
+
+Visit `/_perf/profiler` in local development for the self-contained interactive Flame-Chart Profiler UI (zero external CDN dependencies, CSP-nonce aware, path-traversal-safe ULID trace IDs) and compact floating debug card.
 
 Or annotate individual anonymous Blade templates with `@perf(...)` (or `@blaze(...)` for full directive compatibility):
 
@@ -101,9 +135,11 @@ Measured across 5,000 renders of an anonymous badge component with exact byte-fo
 | Strategy | 5,000 renders | Speedup | When to use |
 |---|---:|---:|---|
 | Standard Laravel Blade | `140.70 ms` | baseline | Class-based components, `$component` readers, dynamic `<x-dynamic-component>` |
-| Compiled PHP function (`compile: true`, default) | `7.87 ms` | **17.9x (-94.4%)** | Any anonymous component with props, `@aware`, attributes, or slots |
+| Compiled PHP function (`compile: true`, default) | `7.87 ms` | **17.9x (-94.4%)** | Any anonymous component with props, `@aware`, `@class`/`@style`, `:attributes`, or slots |
 | Bounded request memo (`memo: true`) | `2.52 ms` | **55.8x (-98.2%)** | Repeated icons, badges, and status pills (self-closing or static slots; capped at `blade.memo_limit`, default `2048`) |
 | Compile-time static folding (`fold: true`) | `0.29 ms` | **485x (-99.8%)** | Pure static wrappers and literal-prop UI primitives (with `@unblaze` for dynamic islands) |
+| Dynamic pass-through folding (`autoSafeFold(true)` on `:id`, `:title` + dynamic `$slot`) | `26.63 ms` vs `726.21 ms` Blade | **27.3x vs Blade (2.2x vs compiled)** | UI wrappers receiving dynamic attributes/slots and echo-only `@props` |
+| Collection-free `BladeAttributeBag` (50,000 `merge` + `class` + `whereStartsWith` calls) | `647.77 ms` vs `1,434.40 ms` | **2.21x faster** | Automatic on all compiled components (zero `Collection` allocations per render) |
 
 ### Six edge cases prevented by design
 

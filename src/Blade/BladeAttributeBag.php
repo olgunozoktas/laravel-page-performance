@@ -4,21 +4,250 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance\Blade;
 
+use Illuminate\Support\Arr;
+use Illuminate\View\AppendableAttributeValue;
 use Illuminate\View\ComponentAttributeBag;
 
 /**
- * Lightweight attribute bag for compiled Blade components.
+ * Collection-free, fold-placeholder-aware replacement for Laravel's
+ * ComponentAttributeBag.
  *
- * Extends Laravel's ComponentAttributeBag so every Blade helper (`merge()`,
- * `class()`, `except()`, `only()`, `wire()`, `has()`) keeps full parity.
+ * Eliminates the 4 Illuminate\Support\Collection allocations per `merge()`,
+ * `class()`, `style()`, `filter()`, and `whereStartsWith()` call, while also
+ * emitting `[PERF_ATTR:placeholder:key]` markers during compile-time dynamic
+ * folding and matching `wire:*` / `x-data` boolean attribute semantics.
  */
 final class BladeAttributeBag extends ComponentAttributeBag
 {
     /**
-     * @param  array<string, mixed>  $attributes
+     * @param  array<array-key, mixed>  $attributes
      */
     public function __construct(array $attributes = [])
     {
         $this->attributes = $attributes;
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributeDefaults
+     * @param  bool  $escape
+     */
+    public function merge(array $attributeDefaults = [], $escape = true): static
+    {
+        if ($escape) {
+            foreach ($attributeDefaults as $key => $value) {
+                if (! $value instanceof AppendableAttributeValue && $this->shouldEscapeAttributeValue($escape, $value)) {
+                    if (is_string($value) || is_int($value) || is_float($value) || $value instanceof \BackedEnum) {
+                        $attributeDefaults[$key] = e($value);
+                    } elseif ($value instanceof \Stringable) {
+                        $attributeDefaults[$key] = e((string) $value);
+                    }
+                }
+            }
+        }
+
+        $appendable = [];
+        $nonAppendable = [];
+
+        foreach ($this->attributes as $key => $value) {
+            $isAppendable = $key === 'class'
+                || $key === 'style'
+                || (isset($attributeDefaults[$key]) && $attributeDefaults[$key] instanceof AppendableAttributeValue);
+
+            if ($isAppendable) {
+                $appendable[$key] = $value;
+            } else {
+                $nonAppendable[$key] = $value;
+            }
+        }
+
+        $merged = [];
+
+        foreach ($appendable as $key => $value) {
+            $defaultsValue = isset($attributeDefaults[$key]) && $attributeDefaults[$key] instanceof AppendableAttributeValue
+                ? $this->resolveAppendableAttributeDefault($attributeDefaults, $key, $escape)
+                : ($attributeDefaults[$key] ?? '');
+
+            $valueStr = is_scalar($value) || $value instanceof \Stringable ? (string) $value : '';
+            $defaultsStr = is_scalar($defaultsValue) || $defaultsValue instanceof \Stringable ? (string) $defaultsValue : '';
+
+            if ($key === 'style') {
+                if ($valueStr !== '') {
+                    $valueStr = rtrim($valueStr, ';').';';
+                }
+
+                if ($defaultsStr !== '') {
+                    $defaultsStr = rtrim($defaultsStr, ';').';';
+                }
+            }
+
+            if ($defaultsStr === '') {
+                $merged[$key] = $valueStr;
+            } elseif ($valueStr === '' || $valueStr === $defaultsStr) {
+                $merged[$key] = $defaultsStr;
+            } else {
+                $merged[$key] = $defaultsStr.' '.$valueStr;
+            }
+        }
+
+        foreach ($nonAppendable as $key => $value) {
+            $merged[$key] = $value;
+        }
+
+        foreach ($attributeDefaults as $key => $value) {
+            if ($value instanceof AppendableAttributeValue) {
+                $attributeDefaults[$key] = $this->resolveAppendableAttributeDefault($attributeDefaults, $key, $escape);
+            }
+        }
+
+        return new self(array_merge($attributeDefaults, $merged));
+    }
+
+    /**
+     * @param  mixed  $classList
+     */
+    public function class($classList): static
+    {
+        return $this->merge(['class' => self::toCssClasses(Arr::wrap($classList))]);
+    }
+
+    /**
+     * @param  mixed  $styleList
+     */
+    public function style($styleList): static
+    {
+        return $this->merge(['style' => self::toCssStyles(Arr::wrap($styleList))]);
+    }
+
+    /**
+     * @param  callable  $callback
+     */
+    public function filter($callback): static
+    {
+        $filtered = [];
+
+        foreach ($this->attributes as $key => $value) {
+            if ($callback($value, $key)) {
+                $filtered[$key] = $value;
+            }
+        }
+
+        return new self($filtered);
+    }
+
+    /**
+     * @param  string|string[]  $needles
+     */
+    public function whereStartsWith($needles): static
+    {
+        $needles = (array) $needles;
+        $filtered = [];
+
+        foreach ($this->attributes as $key => $value) {
+            foreach ($needles as $needle) {
+                if ($needle !== '' && strncmp((string) $key, $needle, strlen($needle)) === 0) {
+                    $filtered[$key] = $value;
+
+                    break;
+                }
+            }
+        }
+
+        return new self($filtered);
+    }
+
+    /**
+     * @param  string|string[]  $needles
+     */
+    public function whereDoesntStartWith($needles): static
+    {
+        $needles = (array) $needles;
+        $filtered = [];
+
+        foreach ($this->attributes as $key => $value) {
+            $matched = false;
+
+            foreach ($needles as $needle) {
+                if ($needle !== '' && strncmp((string) $key, $needle, strlen($needle)) === 0) {
+                    $matched = true;
+
+                    break;
+                }
+            }
+
+            if (! $matched) {
+                $filtered[$key] = $value;
+            }
+        }
+
+        return new self($filtered);
+    }
+
+    public function __toString(): string
+    {
+        $parts = [];
+
+        foreach ($this->attributes as $key => $value) {
+            if ($value === false || $value === null) {
+                continue;
+            }
+
+            $keyStr = (string) $key;
+
+            if ($value === true) {
+                $value = ($keyStr === 'x-data' || str_starts_with($keyStr, 'wire:')) ? '' : $keyStr;
+            }
+
+            if (FoldPlaceholderEngine::isPlaceholder($value)) {
+                /** @var string $value */
+                $parts[] = '[PERF_ATTR:'.$value.':'.$keyStr.']';
+
+                continue;
+            }
+
+            $str = is_scalar($value) || $value instanceof \Stringable ? (string) $value : '';
+            $parts[] = $keyStr.'="'.str_replace('"', '\\"', trim($str)).'"';
+        }
+
+        return implode(' ', $parts);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $classList
+     */
+    private static function toCssClasses(array $classList): string
+    {
+        $classes = [];
+
+        foreach ($classList as $class => $constraint) {
+            if (is_numeric($class)) {
+                if (is_string($constraint) && $constraint !== '') {
+                    $classes[] = $constraint;
+                }
+            } elseif ($constraint) {
+                $classes[] = (string) $class;
+            }
+        }
+
+        return implode(' ', $classes);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $styleList
+     */
+    private static function toCssStyles(array $styleList): string
+    {
+        $styles = [];
+
+        foreach ($styleList as $style => $constraint) {
+            if (is_numeric($style)) {
+                if (is_string($constraint) && $constraint !== '') {
+                    $styles[] = rtrim($constraint, ';').';';
+                }
+            } elseif ($constraint) {
+                $styles[] = rtrim((string) $style, ';').';';
+            }
+        }
+
+        return implode(' ', $styles);
     }
 }

@@ -17,7 +17,7 @@ final class ComponentResolver
     /** @var array<string, ?string> */
     private array $pathCache = [];
 
-    /** @var array<string, array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null> */
+    /** @var array<string, array{mtime: int, strategy: array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null}> */
     private array $strategyCache = [];
 
     public function __construct(
@@ -29,6 +29,55 @@ final class ComponentResolver
     {
         $this->pathCache = [];
         $this->strategyCache = [];
+    }
+
+    /**
+     * Recursively check whether any nested `<x-...>` component inside `$tag`'s
+     * slots uses `@aware`.
+     */
+    public function hasAwareDescendant(ComponentTag $tag, int $depth = 0): bool
+    {
+        if ($tag->selfClosing || $depth > 8) {
+            return false;
+        }
+
+        $bodies = [$tag->defaultSlot];
+
+        foreach ($tag->namedSlots as $slotData) {
+            $bodies[] = $slotData['body'];
+        }
+
+        foreach ($bodies as $body) {
+            if (! str_contains($body, '<x-')) {
+                continue;
+            }
+
+            foreach (BladeTagParser::parseTopLevel($body) as $child) {
+                $childPath = $this->resolvePath($child->name);
+
+                if ($childPath !== null) {
+                    $strategy = $this->strategyFor($childPath);
+
+                    if ($strategy !== null && $strategy['parsed']->aware !== []) {
+                        return true;
+                    }
+
+                    if ($strategy === null && is_file($childPath)) {
+                        $parsed = DirectiveParser::parse((string) @file_get_contents($childPath));
+
+                        if ($parsed->aware !== []) {
+                            return true;
+                        }
+                    }
+                }
+
+                if ($this->hasAwareDescendant($child, $depth + 1)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -104,12 +153,17 @@ final class ComponentResolver
      */
     public function strategyFor(string $path): ?array
     {
-        if (array_key_exists($path, $this->strategyCache)) {
-            return $this->strategyCache[$path];
+        $exists = is_file($path);
+        $mtime = $exists ? (int) filemtime($path) : -1;
+
+        if (isset($this->strategyCache[$path]) && $this->strategyCache[$path]['mtime'] === $mtime) {
+            return $this->strategyCache[$path]['strategy'];
         }
 
-        if (! is_file($path)) {
-            return $this->strategyCache[$path] = null;
+        if (! $exists) {
+            $this->strategyCache[$path] = ['mtime' => -1, 'strategy' => null];
+
+            return null;
         }
 
         $source = (string) file_get_contents($path);
@@ -118,7 +172,9 @@ final class ComponentResolver
 
         // Explicit exclusion always wins unless overridden by a file-level directive.
         if ($opt['compile'] === false) {
-            return $this->strategyCache[$path] = null;
+            $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => null];
+
+            return null;
         }
 
         // Coexistence with upstream livewire/blaze: if livewire/blaze is installed
@@ -130,11 +186,15 @@ final class ComponentResolver
             && ! preg_match('/(?<![\w@])@perf\b/', DirectiveParser::stripNonDirectiveRegions($source))
             && ! $this->config->shouldCompile($path)
         ) {
-            return $this->strategyCache[$path] = null;
+            $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => null];
+
+            return null;
         }
 
         if (! FoldSafetyChecker::isSafeToCompile($source)) {
-            return $this->strategyCache[$path] = null;
+            $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => null];
+
+            return null;
         }
 
         $configuredCompile = $this->config->shouldCompile($path);
@@ -151,7 +211,9 @@ final class ComponentResolver
             : $configuredCompile;
 
         if (! $shouldCompile) {
-            return $this->strategyCache[$path] = null;
+            $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => null];
+
+            return null;
         }
 
         $shouldMemo = $opt['memo'] ?? $configuredMemo;
@@ -166,7 +228,7 @@ final class ComponentResolver
             || str_contains($source, '@script')
             || str_contains($source, '@assets');
 
-        return $this->strategyCache[$path] = [
+        $strategy = [
             'compile' => true,
             'memo' => $shouldMemo,
             'fold' => $shouldFold,
@@ -177,6 +239,10 @@ final class ComponentResolver
             'source' => $source,
             'parsed' => $parsed,
         ];
+
+        $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => $strategy];
+
+        return $strategy;
     }
 
     public static function upstreamBlazeInstalled(): bool
