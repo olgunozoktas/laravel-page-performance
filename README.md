@@ -7,7 +7,7 @@
 1. **Page and request profiler (`perf:pages`, `perf:requests`):** warms the process, measures N in-process requests, and diagnoses queries, N+1 loops, Livewire snapshots, outbound HTTP calls, cache blockers, SEO defects, and Core Web Vitals HTML issues — ending in a file and a line.
 2. **Built-in Blade component optimizer (`PagePerformance::optimize()`, `@perf`, `@blaze`, `@unblaze`):** compiles anonymous `<x-...>` components into OPcache PHP functions, adds bounded request memoization, and folds static markup at compile time with zero production profiling overhead.
 3. **Instant-page helpers (`@perfSpeculationRules`, `AddPerformanceHints`):** adds safe Speculation Rules prefetching, HTTP `Link` preload Early Hints, and guard-railed public `Cache-Control`.
-4. **Static Blade, Livewire, Alpine, and CWV auditor (`perf:audit`):** scans PHP and Blade files for 16 performance anti-patterns in pure PHP, with optional multi-core Rust acceleration (`rust/perf-audit/`).
+4. **Static Blade, Livewire, Alpine, and CWV auditor (`perf:audit`, `perf:blade-plan`):** scans PHP and Blade files for 22 performance anti-patterns and classifies anonymous components in pure PHP, with optional multi-core Rust acceleration (`rust/perf-audit/` + prebuilt macOS/Linux release binaries).
 
 `php artisan perf:pages` walks every GET route whose parameters are known, warms the process,
 measures N in-process requests, and prints a table ordered worst-first where
@@ -53,6 +53,85 @@ php artisan vendor:publish --tag=page-performance-config
 Install it as a regular dependency when you enable the Blade component optimizer, `@perfSpeculationRules`, or `AddPerformanceHints` in production. The runtime optimizer registers zero profiling listeners in production, and `perf:pages` and `perf:requests` refuse to run in production. If you only want local profiling and static audits, `composer require --dev olgunozoktas/laravel-page-performance` continues to work.
 
 Livewire is **optional**. Without it you get every page-level metric, the Blade optimizer, HTML SEO/CWV checks, and `perf:audit`; with it you also get per-component Livewire render timing and snapshot payload bytes.
+
+## Performance: Previous Versions vs Now (`v0.2.0` → `v0.6.0`)
+
+Every release from `v0.2.0` (stock Laravel Blade baseline) through `v0.6.0` was benchmarked in isolation from its git tag on the same machine (`PHP 8.4.28`, `opcache.enable_cli=1`, Apple Silicon, `2026-12-01`) with **100% byte-for-byte HTML parity** across all rendering modes.
+
+### 1. Blade Component Rendering Speed
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/blade-render-evolution-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/benchmarks/blade-render-evolution-light.svg">
+  <img alt="Blade Component Rendering Evolution (v0.2.0 to v0.6.0)" src="assets/benchmarks/blade-render-evolution-light.svg" width="800">
+</picture>
+
+Measured across **5,000 renders** using `getrusage()` CPU time (min of 5 runs after warmup, `opcache.enable_cli=1`):
+
+| Version & Mode | Badge (`295,000 B` HTML) | Speedup vs Blade | Dynamic Card (`821,670 B` HTML) | Speedup vs Blade | Key Optimization |
+|---|---:|---:|---:|---:|---|
+| **`v0.2.0`** Stock Laravel Blade | `430.89 ms` | `1.0x` (baseline) | `413.74 ms` | `1.0x` (baseline) | Standard Blade view factory + `ComponentAttributeBag` |
+| **`v0.3.0`** Compiled function (`compile: true`) | `46.77 ms` | **9.2x** (`-89.1%`) | `53.91 ms` | **7.7x** (`-87.0%`) | First OPcache-friendly anonymous component PHP compiler |
+| **`v0.4.0`** Zero-buffer + leaf fast-path | `41.18 ms` | **10.5x** (`-90.4%`) | `53.55 ms` | **7.7x** (`-87.1%`) | Removes `ob_start()`/`ltrim()` on static starts + lean `@props` |
+| **`v0.5.0`** Collection-free `BladeAttributeBag` | `25.60 ms` | **16.8x** (`-94.1%`) | `42.18 ms` | **9.8x** (`-89.8%`) | Eliminates `Illuminate\Support\Collection` allocations per call |
+| **`v0.6.0`** Compiled + stack elision | `25.72 ms` | **16.8x** (`-94.0%`) | `41.26 ms` | **10.0x** (`-90.0%`) | Non-recursive call-site stack elision (`-41.2%` view bytes vs `v0.5.0`) |
+| **`v0.6.0`** Bounded request memo (`memo: true`) | `9.59 ms` | **44.9x** (`-97.8%`) | — | — | Zero-`serialize()` scalar `memoKey` + optional Octane persistent memo |
+| **`v0.6.0`** Dynamic pass-through fold (`autoSafeFold`) | — | — | **`14.08 ms`** | **29.4x** (`-96.6%`) | Folds dynamic `:id`, `:title`, and `$slot` at compile time (`2.9x` vs compiled) |
+| **`v0.6.0`** Static fold / auto-promoted memo | **`0.78 ms`** | **552x** (`-99.8%`) | — | — | Zero-runtime static HTML (`promoteStaticMemoToFold(true)` promotes pure static memo calls) |
+
+### 2. Static Code Audit (`perf:audit`) & Blade Advisor (`perf:blade-plan`)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/audit-rust-evolution-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/benchmarks/audit-rust-evolution-light.svg">
+  <img alt="Static Audit and Blade Planner Speed Evolution (v0.3.0 to v0.6.0)" src="assets/benchmarks/audit-rust-evolution-light.svg" width="800">
+</picture>
+
+Measured across a **3,178-file / 628-component** Laravel + Livewire codebase (`2026-12-01`) with **100% PHP/Rust parity (`0` diffs)**:
+
+| Version & Engine | Workload | Rules / Findings | Isolated Sweep (`same run`) | Quiet Apple Silicon | Binary Size | Change |
+|---|---|---|---:|---:|---:|---|
+| **`v0.3.0`** Pure PHP `perf:audit` | 3,178 files | 16 rules · 1,612 | `544.51 ms` | — | — | Initial pure-PHP static auditor |
+| **`v0.4.0`** Pure PHP `perf:audit` | 3,178 files | 16 rules · 1,612 | `247.39 ms` (**2.2x**) | — | — | O(1) plain-class skip + `str_contains()` pre-guards |
+| **`v0.6.0`** Pure PHP `perf:audit` | 3,178 files | **22 rules** · 1,785 | `259.31 ms` (**2.1x**) | `262.46 ms` | — | +6 Livewire/Alpine/Blade rules (`+37.5%` rules, half the time of `v0.3.0`) |
+| **`v0.3.0`** Rust `perf-audit` `v0.1.0` | 3,178 files | 16 rules · 1,612 | `132.53 ms` (**4.1x**) | — | `419.2 KB` | Static chunking across cores |
+| **`v0.4.0`** Rust `perf-audit` `v0.1.0` | 3,178 files | 16 rules · 1,612 | `115.69 ms` (**4.7x**) | `42.11 ms` | `402.5 KB` | `panic = "abort"` + zero-allocation ASCII matching |
+| **`v0.6.0`** Rust `perf-audit` `v0.2.0` | 3,178 files | **22 rules** · 1,785 | **`75.03 ms`** (**7.3x**) | **`27.54 ms`** (**9.5x vs PHP**) | `468.7 KB` | Lock-free `AtomicUsize` work-stealing + locked `BufWriter` + `--files-from` (`-34.6%` vs `v0.4.0` Rust) |
+| **`v0.5.0`** Pure PHP `perf:blade-plan` | 628 comps | 4 strategies | `319.98 ms` | `185.36 ms` | — | Pure-PHP component analyzer & `safe` prop inference |
+| **`v0.6.0`** Rust `perf-audit --plan` | 628 comps | 4 strategies | **`19.37 ms`** (**16.5x**) | **`12.28 ms`** (**15.1x vs PHP**) | included | Multi-core Rust planner with **0 diffs** across all 628 components |
+
+### 3. Compiled Size, Memory, Cold-Worker Boot & HTML Footprint
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks/footprint-dashboard-v060-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="assets/benchmarks/footprint-dashboard-v060-light.svg">
+  <img alt="Compiled Size, Memory, Cold Boot and HTML Footprint Before vs v0.6.0" src="assets/benchmarks/footprint-dashboard-v060-light.svg" width="800">
+</picture>
+
+| Dimension | Previous (`v0.2.0`–`v0.5.0`) | Now (`v0.6.0`) | Delta | How `v0.6.0` Achieves It |
+|---|---:|---:|---:|---|
+| **Compiled call-site size** (`50` `<x-card>` tags) | `127,450 B` (`v0.5.0`) · `87,150 B` (Blade) | **`75,000 B`** | **`-41.2%`** vs `v0.5.0` (`-13.9%` vs Blade) | Non-recursive call-site stack elision (`$activeFns` tracking) |
+| **Attribute bag CPU** (`50,000` `merge`+`class`+`whereStartsWith`) | `880.38 ms` (Laravel `ComponentAttributeBag`) | **`340.81 ms`** | **`2.58x`** (`-61.3%`) | Collection-free `BladeAttributeBag` (zero `Collection` allocations) |
+| **Cold worker component loading** (`628` real components) | `628` `perf-blade/*.php` files & stat calls | **`1` OPcache bundle** (`5.09 MB`, `php -l` clean) | **`-99.8%`** files | `perf:blade:warm` precompiles into `bootstrap/cache/perf-blade-bundle.php` |
+| **Compile-time HTML whitespace** (`50`-card grid) | `22,200 B` | **`16,050 B`** | **`-27.7%`** (`0 ms` runtime) | `BladeWhitespaceCompactor` (`minifyWhitespace(true)`) |
+| **Inline SVG icon payload** (`48` repeated icons) | `15,840 B` | **`11,030 B`** | **`-30.4%`** (`-4,810 B`) | `SvgSpriteDeduplicator` / `DeduplicateSvgIcons` middleware (`60 B` hidden sprite) |
+
+### 4. Version-by-Version Capability Matrix
+
+| Capability | `v0.2.0` | `v0.3.0` | `v0.4.0` | `v0.5.0` | `v0.6.0` |
+|---|:---:|:---:|:---:|:---:|:---:|
+| `perf:pages` & `perf:requests` deterministic profiler | Yes | Yes | Yes | Yes | Yes |
+| SEO & Core Web Vitals `HtmlAuditor` + Speculation Rules / Early Hints | — | Yes | Yes | Yes | Yes |
+| Blade compiler (`compile`, `memo`, static `fold`, `@perf`/`@blaze`/`@unblaze`) | — | Yes | Yes | Yes | Yes |
+| Zero-buffer static wrapper, leaf fast-path & whitespace compaction | — | — | Yes | Yes | Yes |
+| Dynamic pass-through folding (`autoSafeFold`), `FoldManifest`, `BladeAttributeBag` | — | — | — | Yes | Yes |
+| Unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`) | — | — | — | Yes | Yes |
+| Single-file OPcache bundle (`perf:blade:warm`) & non-recursive stack elision | — | — | — | — | **Yes** |
+| Static `memo` → `fold` promotion & Octane locale-isolated persistent memo | — | — | — | — | **Yes** |
+| Reusable inline SVG sprite deduplication (`DeduplicateSvgIcons`) | — | — | — | — | **Yes** |
+| Static `perf:audit` rules (100% PHP & Rust parity) | `0` | `16` | `16` | `16` | **`22`** |
+| Rust acceleration (`perf-audit` binary + `--plan` + `--changed` + release binaries) | — | `v0.1.0` | `v0.1.0` | `v0.1.0` | **`v0.2.0`** |
+| Livewire `--snapshot-breakdown` & CI `--save-baseline` / `--compare` gate | — | — | — | — | **Yes** |
 
 ## Built-in Blade component optimizer
 
@@ -157,18 +236,17 @@ Use `@unblaze(scope: [...])` to keep a dynamic island inside a compile-time fold
 </article>
 ```
 
-### Three optimization tiers (measured 2026-12-01, PHP 8.4, `opcache.enable_cli=1`)
+### Three optimization tiers — when to use each
 
-Measured across 5,000 renders of an anonymous badge component with exact byte-for-byte HTML parity (`215,000` bytes across all four modes):
+See [Performance: Previous Versions vs Now](#performance-previous-versions-vs-now-v020--v060) above for full cross-version charts and isolated PHP 8.4 measurements.
 
-| Strategy | 5,000 renders | Speedup | When to use |
-|---|---:|---:|---|
-| Standard Laravel Blade | `140.70 ms` | baseline | Class-based components, `$component` readers, dynamic `<x-dynamic-component>` |
-| Compiled PHP function (`compile: true`, default) | `7.87 ms` | **17.9x (-94.4%)** | Any anonymous component with props, `@aware`, `@class`/`@style`, `:attributes`, or slots |
-| Bounded request memo (`memo: true`) | `2.52 ms` | **55.8x (-98.2%)** | Repeated icons, badges, and status pills (self-closing or static slots; capped at `blade.memo_limit`, default `2048`) |
-| Compile-time static folding (`fold: true`) | `0.29 ms` | **485x (-99.8%)** | Pure static wrappers and literal-prop UI primitives (with `@unblaze` for dynamic islands) |
-| Dynamic pass-through folding (`autoSafeFold(true)` on `:id`, `:title` + dynamic `$slot`) | `26.63 ms` vs `726.21 ms` Blade | **27.3x vs Blade (2.2x vs compiled)** | UI wrappers receiving dynamic attributes/slots and echo-only `@props` |
-| Collection-free `BladeAttributeBag` (50,000 `merge` + `class` + `whereStartsWith` calls) | `647.77 ms` vs `1,434.40 ms` | **2.21x faster** | Automatic on all compiled components (zero `Collection` allocations per render) |
+| Strategy | Speedup vs Blade (`5,000` renders) | When to use |
+|---|---:|---|
+| Standard Laravel Blade | `1.0x` (baseline) | Class-based components, `$component` readers, dynamic `<x-dynamic-component>` |
+| Compiled PHP function (`compile: true`, default) | **`16.8x`** (`-94.0%` CPU) | Any anonymous component with props, `@aware`, `@class`/`@style`, `:attributes`, or slots |
+| Bounded request memo (`memo: true`) | **`44.9x`** (`-97.8%` CPU) | Repeated icons, badges, and status pills (self-closing or static slots; capped at `blade.memo_limit`, default `2048`) |
+| Dynamic pass-through folding (`autoSafeFold(true)`) | **`29.4x`** (`-96.6%` CPU) | UI wrappers receiving dynamic attributes/slots and echo-only `@props` |
+| Compile-time static folding (`fold: true` / `promoteStaticMemoToFold(true)`) | **`552x`** (`-99.8%` CPU) | Pure static wrappers and literal-prop UI primitives (with `@unblaze` for dynamic islands) |
 
 ### Six edge cases prevented by design
 

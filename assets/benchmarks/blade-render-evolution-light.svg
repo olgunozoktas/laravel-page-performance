@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 614" width="800" height="614" role="img" aria-label="Blade Component Rendering Evolution v0.2.0 to v0.6.0">
+  <rect x="0.5" y="0.5" width="799" height="613" rx="16" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="22" y="35" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18.5" font-weight="800" fill="#0f172a">Blade Component Rendering Evolution (v0.2.0 → v0.6.0)</text>
+  <text x="22" y="57" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" fill="#64748b">CPU time in ms (lower is better) · PHP 8.4 · opcache.enable_cli=1 · Isolated git tags · Measured 2026-12-01</text>
+  <rect x="678.0" y="18.0" width="100.0" height="22" rx="11" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1"/><text x="728.0" y="32.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#047857">v0.6.0 NOW</text>
+  <rect x="20" y="82" width="760" height="264" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="36" y="110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a">A. Pure Badge Component — 5,000 Renders</text>
+<text x="764" y="110" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#64748b">295,000 B exact HTML parity</text>
+<line x1="360.5" y1="124" x2="360.5" y2="334" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="435.0" y1="124" x2="435.0" y2="334" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="509.5" y1="124" x2="509.5" y2="334" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="584.0" y1="124" x2="584.0" y2="334" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="36" y="145" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#334155">v0.2.0  Stock Laravel Blade</text>
+<rect x="286" y="133" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="133" width="285.3" height="16" rx="8" fill="#94a3b8"/>
+<text x="676" y="145" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">430.89 ms</text>
+<rect x="690.0" y="130.0" width="74.0" height="22" rx="11" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/><text x="727.0" y="144.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#475569">1.0x</text>
+<text x="36" y="179" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#334155">v0.3.0  Compiled function (initial)</text>
+<rect x="286" y="167" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="167" width="31.0" height="16" rx="8" fill="#4f46e5"/>
+<text x="676" y="179" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">46.77 ms</text>
+<rect x="690.0" y="164.0" width="74.0" height="22" rx="11" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1"/><text x="727.0" y="178.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#4338ca">9.2x</text>
+<text x="36" y="213" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#334155">v0.4.0  Zero-buffer + leaf fast-path</text>
+<rect x="286" y="201" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="201" width="27.3" height="16" rx="8" fill="#4f46e5"/>
+<text x="676" y="213" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">41.18 ms</text>
+<rect x="690.0" y="198.0" width="74.0" height="22" rx="11" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1"/><text x="727.0" y="212.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#4338ca">10.5x</text>
+<text x="36" y="247" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#334155">v0.5.0  Collection-free AttributeBag</text>
+<rect x="286" y="235" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="235" width="17.0" height="16" rx="8" fill="#0284c7"/>
+<text x="676" y="247" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">25.60 ms</text>
+<rect x="690.0" y="232.0" width="74.0" height="22" rx="11" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1"/><text x="727.0" y="246.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#4338ca">16.8x</text>
+<text x="36" y="281" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#334155">v0.6.0  Bounded request memo</text>
+<rect x="286" y="269" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="269" width="8.0" height="16" rx="8" fill="#0284c7"/>
+<text x="676" y="281" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">9.59 ms</text>
+<rect x="690.0" y="266.0" width="74.0" height="22" rx="11" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1"/><text x="727.0" y="280.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#047857">44.9x</text>
+<text x="36" y="315" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">v0.6.0  Static fold / promoted memo</text>
+<rect x="286" y="303" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="303" width="8.0" height="16" rx="8" fill="#059669"/>
+<text x="676" y="315" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">0.78 ms</text>
+<rect x="690.0" y="300.0" width="74.0" height="22" rx="11" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1"/><text x="727.0" y="314.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#047857">552x</text>
+  <rect x="20" y="358" width="760" height="230" rx="12" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+<text x="36" y="386" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#0f172a">B. Dynamic Card (:id, :title, $slot) — 5,000 Renders</text>
+<text x="764" y="386" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" fill="#64748b">821,670 B exact HTML parity</text>
+<line x1="360.5" y1="400" x2="360.5" y2="576" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="435.0" y1="400" x2="435.0" y2="576" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="509.5" y1="400" x2="509.5" y2="576" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="584.0" y1="400" x2="584.0" y2="576" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="36" y="421" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#334155">v0.2.0  Stock Laravel Blade</text>
+<rect x="286" y="409" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="409" width="274.0" height="16" rx="8" fill="#94a3b8"/>
+<text x="676" y="421" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">413.74 ms</text>
+<rect x="690.0" y="406.0" width="74.0" height="22" rx="11" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/><text x="727.0" y="420.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#475569">1.0x</text>
+<text x="36" y="455" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#334155">v0.3.0  Compiled (no dynamic fold)</text>
+<rect x="286" y="443" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="443" width="35.7" height="16" rx="8" fill="#4f46e5"/>
+<text x="676" y="455" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">53.91 ms</text>
+<rect x="690.0" y="440.0" width="74.0" height="22" rx="11" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1"/><text x="727.0" y="454.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#4338ca">7.7x</text>
+<text x="36" y="489" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#334155">v0.5.0  Compiled + BladeAttributeBag</text>
+<rect x="286" y="477" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="477" width="27.9" height="16" rx="8" fill="#0284c7"/>
+<text x="676" y="489" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">42.18 ms</text>
+<rect x="690.0" y="474.0" width="74.0" height="22" rx="11" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1"/><text x="727.0" y="488.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#4338ca">9.8x</text>
+<text x="36" y="523" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="500" fill="#334155">v0.6.0  Compiled + stack elision</text>
+<rect x="286" y="511" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="511" width="27.3" height="16" rx="8" fill="#0284c7"/>
+<text x="676" y="523" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">41.26 ms</text>
+<rect x="690.0" y="508.0" width="74.0" height="22" rx="11" fill="#eef2ff" stroke="#c7d2fe" stroke-width="1"/><text x="727.0" y="522.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#4338ca">10.0x</text>
+<text x="36" y="557" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#0f172a">v0.6.0  Dynamic fold (autoSafeFold)</text>
+<rect x="286" y="545" width="298" height="16" rx="8" fill="#f1f5f9"/>
+<rect x="286" y="545" width="9.3" height="16" rx="8" fill="#059669"/>
+<text x="676" y="557" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#0f172a">14.08 ms</text>
+<rect x="690.0" y="542.0" width="74.0" height="22" rx="11" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1"/><text x="727.0" y="556.5" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5" font-weight="700" fill="#047857">29.4x</text>
+  <text x="22" y="602" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.5" fill="#64748b">Isolated cross-version benchmark · getrusage() CPU time (min of 5 runs after warmup) · Byte-for-byte identical HTML</text>
+</svg>
