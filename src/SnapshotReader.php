@@ -9,33 +9,14 @@ use JsonException;
 /**
  * What each Livewire component costs in payload, read straight from the HTML.
  *
- * THIS IS THE ONE METRIC THAT SURVIVES PRODUCTION. Livewire's `profile` event —
- * the source of every timing this package reports — is fired only when
- * `config('app.debug')` is true, so the phase breakdown is local-only and always
- * will be. A snapshot is different: it is an ATTRIBUTE in the response, present
- * on every page in every environment, so this needs no listener, no debug flag
- * and no instrumentation of any kind.
- *
- * WHY PAYLOAD IS THE RIGHT THING TO WATCH ON THIS BOARD. Livewire ships the
- * whole snapshot up AND back on every round trip. Measured here: `console-search`
- * carries 5,948 bytes and is mounted by `app-shell` on every authenticated page,
- * with `wire:model.live.debounce.150ms` on its query field — so each keystroke
- * moves about 12 KB to filter an array the browser already holds. No timing
- * column would have found that; the byte count names it immediately.
- *
- * IT READS THE MEMO AND NOTHING ELSE. `memo.name` and `memo.id` identify the
- * component; `data` is measured by LENGTH and never inspected, because a public
- * property may legitimately hold the viewer's own input and this output reaches
- * a report file and a terminal. See `.claude/skills/board-privacy`.
- *
- * A SNAPSHOT IT CANNOT PARSE IS COUNTED, NOT DROPPED. A reader that silently
- * skipped one would report a lighter page than the one that shipped, and the
- * number would look fine.
+ * PRIVACY INVARIANT: `memo.name`, `memo.id`, and top-level `data` property
+ * NAMES and serialized BYTE LENGTHS are recorded; property VALUES are NEVER
+ * read, stored, or emitted to any report or terminal output.
  */
 final readonly class SnapshotReader
 {
     /**
-     * @param  list<array{name: string, id: string, bytes: int}>  $components
+     * @param  list<array{name: string, id: string, bytes: int, properties: list<array{name: string, bytes: int}>}>  $components
      */
     private function __construct(
         public array $components,
@@ -57,15 +38,20 @@ final readonly class SnapshotReader
 
         foreach ($matches[1] as $encoded) {
             $decoded = html_entity_decode($encoded, ENT_QUOTES);
-            $memo = self::memo($decoded);
+            $parsed = self::parseSnapshot($decoded);
 
-            if ($memo === null) {
+            if ($parsed === null) {
                 $unreadable++;
 
                 continue;
             }
 
-            $components[] = ['name' => $memo[0], 'id' => $memo[1], 'bytes' => strlen($decoded)];
+            $components[] = [
+                'name' => $parsed['name'],
+                'id' => $parsed['id'],
+                'bytes' => strlen($decoded),
+                'properties' => $parsed['properties'],
+            ];
         }
 
         return new self($components, $unreadable);
@@ -90,7 +76,7 @@ final readonly class SnapshotReader
     }
 
     /**
-     * @return array{name: string, id: string, bytes: int}|null
+     * @return array{name: string, id: string, bytes: int, properties: list<array{name: string, bytes: int}>}|null
      */
     public function heaviest(): ?array
     {
@@ -103,6 +89,29 @@ final readonly class SnapshotReader
         }
 
         return $heaviest;
+    }
+
+    /**
+     * Privacy-safe property size breakdown sorted heaviest component first.
+     *
+     * @return list<array{component: string, bytes: int, properties: list<array{name: string, bytes: int}>}>
+     */
+    public function propertyBreakdown(int $limitPerComponent = 5): array
+    {
+        $sorted = $this->components;
+        usort($sorted, static fn (array $a, array $b): int => $b['bytes'] <=> $a['bytes']);
+
+        $out = [];
+
+        foreach ($sorted as $comp) {
+            $out[] = [
+                'component' => $comp['name'],
+                'bytes' => $comp['bytes'],
+                'properties' => array_slice($comp['properties'], 0, max(1, $limitPerComponent)),
+            ];
+        }
+
+        return $out;
     }
 
     /**
@@ -120,21 +129,28 @@ final readonly class SnapshotReader
      */
     public function toArray(): array
     {
+        $heaviest = $this->heaviest();
+
         return [
             'components' => $this->count(),
             'snapshot_bytes' => $this->totalBytes(),
             'unreadable' => $this->unreadable,
-            'heaviest' => $this->heaviest(),
+            'heaviest' => $heaviest === null ? null : [
+                'name' => $heaviest['name'],
+                'id' => $heaviest['id'],
+                'bytes' => $heaviest['bytes'],
+                'top_properties' => array_slice($heaviest['properties'], 0, 5),
+            ],
         ];
     }
 
     /**
-     * @return array{0: string, 1: string}|null [name, id]
+     * @return array{name: string, id: string, properties: list<array{name: string, bytes: int}>}|null
      */
-    private static function memo(string $json): ?array
+    private static function parseSnapshot(string $json): ?array
     {
         try {
-            $snapshot = json_decode($json, true, 16, JSON_THROW_ON_ERROR);
+            $snapshot = json_decode($json, true, 32, JSON_THROW_ON_ERROR);
         } catch (JsonException) {
             return null;
         }
@@ -146,6 +162,33 @@ final readonly class SnapshotReader
         $name = $snapshot['memo']['name'] ?? null;
         $id = $snapshot['memo']['id'] ?? null;
 
-        return is_string($name) && is_string($id) ? [$name, $id] : null;
+        if (! is_string($name) || ! is_string($id)) {
+            return null;
+        }
+
+        $properties = [];
+
+        if (is_array($snapshot['data'] ?? null)) {
+            foreach ($snapshot['data'] as $propName => $value) {
+                if (! is_string($propName)) {
+                    continue;
+                }
+
+                // Measure serialized byte length ONLY; never store or return the value itself.
+                $encoded = json_encode($value);
+                $properties[] = [
+                    'name' => $propName,
+                    'bytes' => is_string($encoded) ? strlen($encoded) : 0,
+                ];
+            }
+
+            usort($properties, static fn (array $a, array $b): int => $b['bytes'] <=> $a['bytes']);
+        }
+
+        return [
+            'name' => $name,
+            'id' => $id,
+            'properties' => $properties,
+        ];
     }
 }

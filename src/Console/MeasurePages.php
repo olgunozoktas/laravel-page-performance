@@ -8,11 +8,14 @@ use Illuminate\Console\Command;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Auth;
 use InvalidArgumentException;
+use Olgun\PagePerformance\BaselineComparator;
 use Olgun\PagePerformance\LivewireProfile;
 use Olgun\PagePerformance\LoadState;
 use Olgun\PagePerformance\MeasurableRoute;
 use Olgun\PagePerformance\PageMeasurer;
 use Olgun\PagePerformance\PageReport;
+use Olgun\PagePerformance\PageResult;
+use Olgun\PagePerformance\RequestMeasurement;
 use Olgun\PagePerformance\RouteCatalogue;
 use Olgun\PagePerformance\Watchdog;
 
@@ -47,6 +50,10 @@ final class MeasurePages extends Command
         {--shuffle : Randomise page order, so an ordering effect becomes visible}
         {--timeout=15 : Seconds one page may take before it is called a loop; 0 switches the watchdog off}
         {--no-html-audit : Skip SEO, Core Web Vitals, and DOM HTML checks}
+        {--snapshot-breakdown : Display top Livewire snapshot properties by byte size (property names only, never values)}
+        {--save-baseline= : Save deterministic per-page counters to a JSON baseline file for CI regression checks}
+        {--compare= : Compare deterministic per-page counters against a saved JSON baseline file and fail on regressions}
+        {--byte-tolerance=5 : Allowed percentage growth for wire_bytes and snapshot_bytes when using --compare}
         {--open= : Open finding N in the configured editor (for terminals with no clickable links)}
         {--json : Machine-readable report}';
 
@@ -117,13 +124,66 @@ final class MeasurePages extends Command
             host: $host,
         );
 
+        $baselineSnapshot = BaselineComparator::extract($results);
+        $saveBaseline = $this->option('save-baseline');
+
+        if (is_string($saveBaseline) && $saveBaseline !== '') {
+            BaselineComparator::save($saveBaseline, $baselineSnapshot);
+        }
+
+        $comparison = null;
+        $comparePath = $this->option('compare');
+
+        if (is_string($comparePath) && $comparePath !== '') {
+            $loaded = BaselineComparator::load($comparePath);
+
+            if ($loaded === null) {
+                $this->components->error(sprintf('Baseline file not found or invalid JSON: %s', $comparePath));
+
+                return self::INVALID;
+            }
+
+            $tolerance = is_numeric($this->option('byte-tolerance')) ? (float) $this->option('byte-tolerance') : 5.0;
+            $comparison = BaselineComparator::compare($loaded, $baselineSnapshot, $tolerance);
+        }
+
         if ($this->option('json') === true) {
-            $this->line(json_encode($report->toArray(), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            $payload = $report->toArray();
+
+            if ($this->option('snapshot-breakdown') === true) {
+                $payload['snapshot_breakdown'] = $this->collectSnapshotBreakdown($results);
+            }
+
+            if ($comparison !== null) {
+                $payload['baseline_comparison'] = $comparison;
+            }
+
+            $this->line(json_encode($payload, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+
+            if ($comparison !== null && ! $comparison['passed']) {
+                return self::FAILURE;
+            }
 
             return $report->everythingMeasured() ? self::SUCCESS : 2;
         }
 
         $this->render($report);
+
+        if ($this->option('snapshot-breakdown') === true) {
+            $this->renderSnapshotBreakdown($results);
+        }
+
+        if (is_string($saveBaseline) && $saveBaseline !== '') {
+            $this->components->info(sprintf('Saved deterministic baseline to %s', $saveBaseline));
+        }
+
+        if ($comparison !== null) {
+            $this->renderBaselineComparison($comparison);
+
+            if (! $comparison['passed']) {
+                return self::FAILURE;
+            }
+        }
 
         return $report->everythingMeasured() ? self::SUCCESS : 2;
     }
@@ -187,5 +247,97 @@ final class MeasurePages extends Command
         }
 
         return $user;
+    }
+
+    /**
+     * @param  list<PageResult>  $results
+     * @return array<string, list<array{component: string, bytes: int, properties: list<array{name: string, bytes: int}>}>>
+     */
+    private function collectSnapshotBreakdown(array $results): array
+    {
+        $breakdown = [];
+
+        foreach ($results as $result) {
+            $run = $result->representative();
+
+            if (! $run instanceof RequestMeasurement || $run->snapshots->count() === 0) {
+                continue;
+            }
+
+            $breakdown[$result->route->label()] = $run->snapshots->propertyBreakdown();
+        }
+
+        return $breakdown;
+    }
+
+    /**
+     * @param  list<PageResult>  $results
+     */
+    private function renderSnapshotBreakdown(array $results): void
+    {
+        $rows = [];
+
+        foreach ($this->collectSnapshotBreakdown($results) as $page => $components) {
+            foreach ($components as $comp) {
+                $props = array_map(
+                    static fn (array $p): string => sprintf('%s (%s)', $p['name'], $p['bytes'] >= 1024 ? sprintf('%.1fK', $p['bytes'] / 1024) : $p['bytes'].'B'),
+                    $comp['properties'],
+                );
+
+                $rows[] = [
+                    $page,
+                    $comp['component'],
+                    sprintf('%.1f KB', $comp['bytes'] / 1024),
+                    $props === [] ? '-' : implode(', ', $props),
+                ];
+            }
+        }
+
+        if ($rows === []) {
+            return;
+        }
+
+        $this->newLine();
+        $this->components->twoColumnDetail('<options=bold>Livewire Snapshot Breakdown</>', 'property names and byte sizes only (zero values read)');
+        $this->table(['page', 'component', 'snapshot', 'top properties'], $rows);
+    }
+
+    /**
+     * @param  array{
+     *   passed: bool,
+     *   regressions: list<array{page: string, metric: string, baseline: int, current: int, delta: int}>,
+     *   improvements: list<array{page: string, metric: string, baseline: int, current: int, delta: int}>,
+     *   new_pages: list<string>,
+     * }  $comparison
+     */
+    private function renderBaselineComparison(array $comparison): void
+    {
+        $this->newLine();
+
+        if ($comparison['passed']) {
+            $this->components->info(sprintf(
+                'Baseline gate PASSED (0 regressions, %d improvements).',
+                count($comparison['improvements']),
+            ));
+        } else {
+            $this->components->error(sprintf(
+                'Baseline gate FAILED (%d deterministic %s detected).',
+                count($comparison['regressions']),
+                count($comparison['regressions']) === 1 ? 'regression' : 'regressions',
+            ));
+
+            $rows = array_map(
+                static fn (array $r): array => [
+                    $r['page'],
+                    $r['metric'],
+                    (string) $r['baseline'],
+                    (string) $r['current'],
+                    '+'.$r['delta'],
+                ],
+                $comparison['regressions'],
+            );
+
+            $this->table(['page', 'metric', 'baseline', 'current', 'delta'], $rows);
+        }
     }
 }

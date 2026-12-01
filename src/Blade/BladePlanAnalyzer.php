@@ -236,6 +236,20 @@ final readonly class BladePlanAnalyzer
      * @param  array<string, array{fold: int, memo: int, compile: int, exclude: int, recommended: string}>  $byDirectory
      * @param  list<array{name: string, path: string, directory: string, strategy: string, safe_props: list<string>, unsafe_props: list<string>, reasons: list<string>, is_leaf: bool}>  $components
      */
+    public static function buildSnippet(
+        array $directories,
+        array $byDirectory,
+        array $components,
+        ?string $basePath,
+    ): string {
+        return self::buildConfigSnippet($directories, $byDirectory, $components, $basePath);
+    }
+
+    /**
+     * @param  list<string>  $directories
+     * @param  array<string, array{fold: int, memo: int, compile: int, exclude: int, recommended: string}>  $byDirectory
+     * @param  list<array{name: string, path: string, directory: string, strategy: string, safe_props: list<string>, unsafe_props: list<string>, reasons: list<string>, is_leaf: bool}>  $components
+     */
     private static function buildConfigSnippet(
         array $directories,
         array $byDirectory,

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.0
+
+- **Single-file OPcache Blade component bundle (`BladeBundleCompiler`, `php artisan perf:blade:warm`):** precompiles all eligible anonymous Blade components into one OPcache-preloadable PHP file (`bootstrap/cache/perf-blade-bundle.php`), deduplicates `use` imports, skips conflicting import aliases safely, auto-loads once at production boot, and supports `--clear`.
+- **Static `memo` auto-fold promotion, non-recursive call-site elision, and opt-in Octane persistent memoization:**
+  - `PagePerformance::promoteStaticMemoToFold(true)` promotes 100%-static calls of pure `memo: true` components to compile-time folding (0 ms runtime, 0 memo RAM).
+  - Non-recursive component call sites automatically omit `$__perfSlotsStack_*` / `$__perfDataStack_*` / `$__perfT0Stack_*` boilerplate while tracking active enclosing component hashes to keep nested recursion safe.
+  - `PagePerformance::persistentMemo(true)` adds bounded, locale-isolated cross-request worker memoization for pure components under Laravel Octane / FrankenPHP / Swoole (`BladeMemoStore`, `BladeAwareStack`).
+- **Reusable inline SVG sprite deduplicator (`SvgSpriteDeduplicator`, `DeduplicateSvgIcons` middleware):** hoists repeated inline `<svg>` icons on HTML responses into one compact hidden `<defs><symbol>` sprite before `</body>` while safely skipping `data-no-sprite`, gradients, masks, clip paths, filters, inner IDs, and Alpine/Livewire bindings.
+- **Rust `perf-audit` `v0.2.0` & 6 new static audit rules (22 total, 100% PHP/Rust parity):**
+  - Adds lock-free `AtomicUsize` work-stealing, buffered `BufWriter` JSON output, `--plan` multi-core Rust acceleration for `perf:blade-plan` (`15.1x` faster than PHP with 0 diffs), and `--changed` (`--files-from`) git-diff-only auditing.
+  - Adds `livewire-unkeyed-loop`, `eloquent-select-star-livewire`, `livewire-render-queries`, `alpine-unthrottled-scroll-resize`, `blade-inline-svg-in-loop`, and `blade-fold-conditional-slot` across both PHP (`ExtendedCodeRules`) and Rust (`extra_rules.rs`).
+  - Adds `.github/workflows/release-binaries.yml` to build and attach prebuilt macOS (`arm64`/`x64`) and Linux (`x64`/`arm64`) `perf-audit` binaries automatically on release tags.
+- **Livewire snapshot property breakdown & deterministic CI regression gate (`SnapshotReader`, `BaselineComparator`, `perf:pages`):**
+  - `--snapshot-breakdown` ranks top public properties bloating each Livewire snapshot by byte length while strictly never reading or printing property values.
+  - `--save-baseline=<path>` and `--compare=<path>` (`--byte-tolerance=5`) gate CI builds on deterministic counters only (`queries`, `duplicates`, `n_plus_one`, `html_defects`, `blade_unoptimized`, `wire_bytes`, `snapshot_bytes`).
+
 ## 0.5.0
 
 - **Dynamic pass-through folding & auto-safe prop inference (`FoldPlaceholderEngine`, `FoldSafePropAnalyzer`, `DirectiveStackGuard`):** folds anonymous components even with dynamic pass-through attributes (`:id="$id"`, `:disabled="$flag"`, `:wire:*`, `:x-data`, interpolated strings) and dynamic default/named slots; supports full `safe: [...]` / `unsafe: [...]` semantics plus opt-in `PagePerformance::optimize()->autoSafeFold(true)` to infer echo-only `@props` automatically; preserves `@verbatim` blocks and dynamic props in `@unblaze(scope: [...])`; guards conditional slots (`@if (...) <x-slot:...> @endif`); escapes dynamic bound attributes; emits zero runtime `ob_start()`/`ltrim()` on static-starting folded HTML and static slots.

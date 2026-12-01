@@ -6,13 +6,14 @@ namespace Olgun\PagePerformance\Console;
 
 use Illuminate\Console\Command;
 use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
-use Olgun\PagePerformance\Blade\BladePlanAnalyzer;
+use Olgun\PagePerformance\Audit\RustAuditorBridge;
 
 final class PlanBladeOptimization extends Command
 {
     protected $signature = 'perf:blade-plan
         {--path=* : Component directories to scan (defaults to resources/views/components)}
         {--include-vendor : Also scan registered package anonymous component directories}
+        {--engine=auto : Analyzer engine (auto, php, rust)}
         {--detail : Print every component classification with safe/unsafe props and reasons}
         {--json : Output the full plan as JSON}';
 
@@ -28,13 +29,28 @@ final class PlanBladeOptimization extends Command
             return self::SUCCESS;
         }
 
-        $plan = BladePlanAnalyzer::analyze($paths, base_path());
+        $engineArg = $this->option('engine');
+        $engine = is_string($engineArg) && in_array($engineArg, ['auto', 'php', 'rust'], true)
+            ? $engineArg
+            : 'auto';
+
+        $bridge = RustAuditorBridge::fromConfig();
+
+        if ($engine === 'rust' && ! $bridge->available()) {
+            $this->components->error('Rust binary not found. Run bin/build-rust.sh or use --engine=php.');
+
+            return self::FAILURE;
+        }
+
+        $plan = $bridge->plan($paths, base_path(), $engine);
 
         if ((bool) $this->option('json')) {
             $this->line(json_encode($plan, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
 
             return self::SUCCESS;
         }
+
+        $this->components->twoColumnDetail('<options=bold>Engine</>', sprintf('%s · %d components in %.2f ms', $plan['engine'], $plan['summary']['total'], $plan['elapsed_ms']));
 
         $summary = $plan['summary'];
         $this->table(

@@ -21,6 +21,10 @@ final class BladeConfig
 
     private bool $autoSafeFold = false;
 
+    private bool $promoteStaticMemoToFold = false;
+
+    private bool $persistentMemo = false;
+
     private bool $debug = false;
 
     private int $revision = 0;
@@ -100,6 +104,58 @@ final class BladeConfig
     }
 
     /**
+     * Automatically promote 100%-static calls of pure `memo: true` components
+     * to compile-time folding (0 ms runtime, 0 memo RAM). Enabled by default.
+     */
+    public function promoteStaticMemoToFold(bool $enabled = true): self
+    {
+        $this->promoteStaticMemoToFold = $enabled;
+        $this->revision++;
+
+        return $this;
+    }
+
+    public function shouldPromoteStaticMemoToFold(): bool
+    {
+        return $this->promoteStaticMemoToFold;
+    }
+
+    /**
+     * Opt-in cross-request worker memoization for pure components under
+     * long-lived PHP workers (Laravel Octane / FrankenPHP / Swoole).
+     */
+    public function persistentMemo(bool $enabled = true): self
+    {
+        $this->persistentMemo = $enabled;
+        $this->revision++;
+
+        return $this;
+    }
+
+    public function shouldUsePersistentMemo(): bool
+    {
+        return $this->persistentMemo;
+    }
+
+    /**
+     * Return all configured directories registered via `in()`.
+     *
+     * @return list<string>
+     */
+    public function configuredDirectories(): array
+    {
+        $dirs = [];
+
+        foreach ($this->rules as $path => $rule) {
+            if (($rule['compile'] || $rule['memo'] || $rule['fold']) && is_dir($path)) {
+                $dirs[] = $path;
+            }
+        }
+
+        return $dirs;
+    }
+
+    /**
      * Enable local/debug flame-chart component + SQL + memory tracing.
      */
     public function debug(bool $enabled = true): self
@@ -163,6 +219,8 @@ final class BladeConfig
         $this->autoVendorAnonymous = false;
         $this->minifyWhitespace = false;
         $this->autoSafeFold = false;
+        $this->promoteStaticMemoToFold = false;
+        $this->persistentMemo = false;
         $this->debug = false;
         $this->normalizedCache = [];
         $this->revision++;
