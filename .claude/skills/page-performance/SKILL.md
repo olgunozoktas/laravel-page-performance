@@ -1,9 +1,9 @@
 ---
 name: page-performance
-description: Use when a Laravel page feels slow, when deciding what to optimise, or before changing anything for performance. Covers running `perf:pages`, reading defects against characteristics, the traps that make naive page measurement lie (cold-process cost, uncompressed byte counts, ratio labels with no floor), which findings are safe to act on, and the two that are dangerous to "fix". Keywords - perf:pages, page latency, slow page, N+1, repeated query, query budget, payload, snapshot bytes, uncacheable, livewire-bound, db-bound, page performance budget.
+description: Use when a Laravel page feels slow, when optimizing Blade components, SEO, or Core Web Vitals, or before changing anything for performance. Covers `perf:pages`, `perf:requests`, `perf:audit`, the built-in Blade component optimizer (`@perf`/`@blaze`/`@unblaze`, compile/memo/fold), `@perfSpeculationRules`, `AddPerformanceHints`, reading defects against characteristics, and the findings that are dangerous to "fix". Keywords - perf:pages, perf:audit, blade optimizer, blaze, page latency, slow page, N+1, repeated query, SEO, Core Web Vitals, LCP, CLS, INP, Speculation Rules, Early Hints, snapshot bytes, uncacheable, livewire-bound, db-bound.
 ---
 
-# Measuring what a Laravel page costs
+# Measuring and optimizing what a Laravel page costs
 
 **Measure first. Every time.** This skill exists because reading code and
 guessing is wrong often enough to waste days, and the tool it describes was
@@ -13,10 +13,13 @@ built after exactly that happened.
 php artisan perf:pages                     # every GET route whose parameters are known
 php artisan perf:pages --only=board        # substring filter on the route name
 php artisan perf:pages --as=me@example.com # include authenticated pages
+php artisan perf:pages --host=acme.app.test # measure subdomain-routed tenant pages
 php artisan perf:pages --shuffle           # if the ranking changes, it is noise
 php artisan perf:pages --open=3            # open finding 3 in your editor
+php artisan perf:pages --no-html-audit     # skip HTML SEO and Core Web Vitals checks
 php artisan perf:pages --param=posts.show:post=hello-world  # a value for a route parameter (repeatable)
-php artisan perf:pages --json
+php artisan perf:pages --json              # includes queries, Livewire, Blade optimizer, and HTML audit
+php artisan perf:audit                     # static Blade, Livewire, Alpine, and CWV code audit
 ```
 
 For a POST, an API write with a key or a JSON-RPC call, name the request in
@@ -91,6 +94,29 @@ chunked loop emitting different arities is one shape rather than several.
 | `snapshot-heavy` | A Livewire snapshot ≥4 KB, sent up AND back on every interaction. | Move the value out of a public property. `#[Locked]` does not remove it from the snapshot. |
 | `child-heavy` | One child ≥25% of its parent's render. | The child is named. |
 | `query-heavy` / `unbudgeted` | Over budget, or has no budget. | Budget it, or write down why not. |
+| `missing-html-lang` · `missing-title` · `missing-meta-description` · `missing-h1` · `multiple-h1` · `image-missing-alt` | Deterministic SEO defects on full HTML documents (`<html`). | Fix in the layout or page Blade template. Disable per-check in `page-performance.html_checks` only when intentionally inapplicable (for example, `missing-meta-description` on an authenticated dashboard). |
+| `render-blocking-script` · `font-preload-no-crossorigin` · `image-missing-dimensions` · `lcp-lazy-conflict` · `excess-high-priority` · `duplicate-alpine` | Core Web Vitals (LCP/CLS/INP) or duplicate Alpine runtime defects. | Add `defer`/`async`/`type="module"`, add `crossorigin` to font preloads, set `width` and `height` on `<img>`, never combine `loading="lazy"` with `fetchpriority="high"`, and keep at most 2 `fetchpriority="high"` elements per page. |
+
+---
+
+## Built-in Blade component optimizer and instant-page helpers
+
+Use the package's built-in Blade optimizer instead of adding a second Blade compiler package:
+
+```php
+use Olgun\PagePerformance\PagePerformance;
+
+PagePerformance::optimize()
+    ->in(resource_path('views/components'))
+    ->in(resource_path('views/components/icons'), memo: true)
+    ->in(resource_path('views/components/static'), fold: true)
+    ->includeVendorAnonymous();
+```
+
+- Start with default function compilation (`compile: true`). Add `memo: true` for repeated icons/badges/pills (bounded to `blade.memo_limit = 2048`), and `fold: true` (with `@unblaze(scope: [...])` for dynamic islands) for pure static primitives.
+- Keep `livewire/blaze` only when a third-party UI kit (such as Flux UI) explicitly requires it; the optimizer delegates cleanly when both are present.
+- Run `php artisan perf:audit` before opening a browser to catch Blade components inside loops, missing `wire:key`, `wire:model.live` on text inputs, unbounded public properties, `fetchpriority="high"` + `loading="lazy"` conflicts, and Blade-in-Alpine interpolation.
+- Add `@perfSpeculationRules` for conservative prefetching on public multi-page links (automatically excludes `/logout`, `/admin`, `/livewire-*`, and `[wire\:navigate]`) and register `AddPerformanceHints` on public routes that carry no CSRF token, session cookie, or Livewire snapshot.
 
 ---
 

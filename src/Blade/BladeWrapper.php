@@ -1,0 +1,318 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Olgun\PagePerformance\Blade;
+
+use Illuminate\Support\Str;
+use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
+use PhpToken;
+
+/**
+ * Compiles an anonymous Blade component into an OPcache-friendly PHP function.
+ *
+ * Fixes two defects found in upstream Blaze:
+ * 1. Prop shadowing (`$app`, `$errors`, `$__livewire`, `$_instance`):
+ *    extracts `$__slots` and `$__data` FIRST, and initializes default globals
+ *    only when not already provided as a component prop.
+ * 2. `@aware` / `@props` inside `@php` or PHP comments:
+ *    uses {@see DirectiveParser} so comment text never triggers compilation errors.
+ */
+final readonly class BladeWrapper
+{
+    public function __construct(
+        private LaravelBladeCompiler $blade,
+    ) {}
+
+    public static function functionName(string $path): string
+    {
+        $real = realpath($path);
+
+        return 'perf_blade_'.hash('xxh128', $real !== false ? $real : $path);
+    }
+
+    public function wrap(string $source, string $path, bool $folding = false, ?string $customFunctionName = null): string
+    {
+        $parsed = DirectiveParser::parse($source);
+        $functionName = $customFunctionName ?? (($folding ? '__' : '').self::functionName($path));
+
+        $bodySource = DirectiveParser::stripMetaDirectives($source);
+        $bodySource = self::compileUnblazeBlocks($bodySource);
+
+        $compiledBody = $this->blade->compileString($bodySource);
+        [$imports, $compiledBody] = self::extractUseStatements($compiledBody);
+
+        $usesThis = str_contains($source, '$this')
+            || str_contains($source, '@entangle')
+            || str_contains($source, '@script')
+            || str_contains($source, '@assets');
+
+        $out = "<?php\n";
+
+        if (! $folding) {
+            $out .= "declare(strict_types=1);\n";
+        }
+
+        if ($imports !== '') {
+            $out .= $imports."\n";
+        }
+
+        $out .= sprintf("if (! function_exists('%s')) {\n", $functionName);
+        $out .= sprintf(
+            "function %s(\\Olgun\\PagePerformance\\Blade\\BladeRuntime \$__perfBlade, array \$__data = [], array \$__attributes = [], array \$__slots = [], ?object \$__this = null): void {\n",
+            $functionName,
+        );
+
+        if ($usesThis) {
+            $out .= "\$__perfFn = static function () use (\$__perfBlade, \$__data, \$__attributes, \$__slots): void {\n";
+        }
+
+        $out .= "\$__env = \$__perfBlade->env();\n";
+        $out .= "if ((\$__data['attributes'] ?? null) instanceof \\Illuminate\\View\\ComponentAttributeBag) {\n";
+        $out .= "    \$__attributes = array_merge(\$__data['attributes']->getAttributes(), \$__attributes);\n";
+        $out .= "    unset(\$__data['attributes']);\n";
+        $out .= "}\n";
+
+        // Resolve @props: match both exact name and kebab-case attribute name, remove matched keys from $attributes.
+        if ($parsed->props !== []) {
+            $out .= $this->compilePropsPhp($parsed->props);
+        }
+
+        // Resolve @aware: inherit from parent compiled stack (or Blade consumable data) unless explicitly passed.
+        if ($parsed->aware !== []) {
+            $out .= $this->compileAwarePhp($parsed->aware);
+        }
+
+        $out .= "\$__slots['slot'] ??= new \\Illuminate\\View\\ComponentSlot('');\n";
+        $out .= "\$__propKeys = array_keys(\$__data);\n";
+        $out .= "extract(\$__slots, EXTR_SKIP);\n";
+        $out .= "extract(\$__data, EXTR_SKIP);\n";
+        $out .= "\$attributes = new \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag(\$__attributes);\n";
+
+        // Default globals ONLY when the component did not receive a prop of the same name.
+        $out .= $this->compileSafeGlobals($source, $compiledBody);
+
+        $out .= "unset(\$__data, \$__attributes, \$__slots, \$__propKeys);\n";
+        $out .= "ob_start();\n";
+        $out .= "?>\n";
+        $out .= $compiledBody;
+        $out .= "<?php\n";
+        $out .= "echo ltrim((string) ob_get_clean());\n";
+
+        if ($usesThis) {
+            $out .= "};\n";
+            $out .= "if (\$__this !== null) { \$__perfFn->call(\$__this); } else { \$__perfFn(); }\n";
+        }
+
+        $out .= "}\n}\n";
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, array{hasDefault: bool, defaultPhp: string}>  $props
+     */
+    private function compilePropsPhp(array $props): string
+    {
+        $lines = [];
+
+        foreach ($props as $name => $meta) {
+            $kebab = Str::kebab($name);
+            $varKey = var_export($name, true);
+            $kebabKey = var_export($kebab, true);
+
+            $lines[] = sprintf(
+                'if (! array_key_exists(%s, $__data) && array_key_exists(%s, $__attributes)) { $__data[%s] = $__attributes[%s]; }',
+                $varKey,
+                $varKey,
+                $varKey,
+                $varKey,
+            );
+
+            if ($kebab !== $name) {
+                $lines[] = sprintf(
+                    'if (! array_key_exists(%s, $__data) && array_key_exists(%s, $__attributes)) { $__data[%s] = $__attributes[%s]; }',
+                    $varKey,
+                    $kebabKey,
+                    $varKey,
+                    $kebabKey,
+                );
+            }
+
+            if ($meta['hasDefault']) {
+                $lines[] = sprintf(
+                    'if (! array_key_exists(%s, $__data)) { $__data[%s] = %s; }',
+                    $varKey,
+                    $varKey,
+                    $meta['defaultPhp'],
+                );
+            } else {
+                $lines[] = sprintf(
+                    'if (! array_key_exists(%s, $__data)) { $__data[%s] = null; }',
+                    $varKey,
+                    $varKey,
+                );
+            }
+
+            $lines[] = sprintf('unset($__attributes[%s]);', $varKey);
+
+            if ($kebab !== $name) {
+                $lines[] = sprintf('unset($__attributes[%s]);', $kebabKey);
+            }
+        }
+
+        return implode("\n", $lines)."\n";
+    }
+
+    /**
+     * @param  array<string, array{hasDefault: bool, defaultPhp: string}>  $aware
+     */
+    private function compileAwarePhp(array $aware): string
+    {
+        $lines = [];
+
+        foreach ($aware as $name => $meta) {
+            $varKey = var_export($name, true);
+            $default = $meta['hasDefault'] ? $meta['defaultPhp'] : 'null';
+
+            $lines[] = sprintf(
+                'if (! array_key_exists(%s, $__data)) { $__data[%s] = $__perfBlade->aware(%s, %s); }',
+                $varKey,
+                $varKey,
+                $varKey,
+                $default,
+            );
+        }
+
+        return implode("\n", $lines)."\n";
+    }
+
+    private function compileSafeGlobals(string $source, string $compiled): string
+    {
+        $lines = [];
+        $haystack = $source."\n".$compiled;
+
+        if (str_contains($haystack, '$app')) {
+            $lines[] = "if (! in_array('app', \$__propKeys, true) && ! isset(\$app)) { \$app = \$__perfBlade->app(); }";
+        }
+
+        if (str_contains($haystack, '$errors') || str_contains($source, '@error')) {
+            $lines[] = "if (! in_array('errors', \$__propKeys, true) && ! isset(\$errors)) { \$errors = \$__perfBlade->errors(); }";
+        }
+
+        if (str_contains($haystack, '$__livewire') || str_contains($source, '@entangle') || str_contains($source, '@this')) {
+            $lines[] = "if (! isset(\$__livewire)) { \$__livewire = \$__env->shared('__livewire'); }";
+        }
+
+        if (str_contains($source, '@this')) {
+            $lines[] = 'if (! isset($_instance)) { $_instance = $__livewire ?? null; }';
+        }
+
+        if (str_contains($compiled, '$__blaze')) {
+            $lines[] = "if (! isset(\$__blaze)) { \$__blaze = \$__env->shared('__blaze') ?? (class_exists('Livewire\\\\Blaze\\\\Runtime\\\\BlazeRuntime') && \$__perfBlade->app()->bound('Livewire\\\\Blaze\\\\Runtime\\\\BlazeRuntime') ? \$__perfBlade->app()->make('Livewire\\\\Blaze\\\\Runtime\\\\BlazeRuntime') : null); }";
+        }
+
+        return $lines === [] ? '' : implode("\n", $lines)."\n";
+    }
+
+    private static function compileUnblazeBlocks(string $source): string
+    {
+        $source = preg_replace_callback(
+            '/@unblaze\s*\((.*?)\)/s',
+            static fn (array $m): string => '<?php $__perfScopeStack[] = $scope ?? null; $scope = (static fn (array $scope = []): array => $scope)('.$m[1].'); ?>',
+            $source,
+        ) ?? $source;
+
+        $source = preg_replace(
+            '/@unblaze(?![\w(])/',
+            '<?php $__perfScopeStack[] = $scope ?? null; $scope = []; ?>',
+            $source,
+        ) ?? $source;
+
+        return preg_replace(
+            '/@endunblaze\b/',
+            '<?php $scope = array_pop($__perfScopeStack); ?>',
+            $source,
+        ) ?? $source;
+    }
+
+    /**
+     * Hoist top-level `use Foo\Bar;` statements out of the compiled PHP body so
+     * they sit at file scope above the generated function definition.
+     *
+     * @return array{0: string, 1: string} [hoisted imports, cleaned body]
+     */
+    private static function extractUseStatements(string $compiled): array
+    {
+        if (! str_contains($compiled, 'use ')) {
+            return ['', $compiled];
+        }
+
+        $tokens = array_values(PhpToken::tokenize($compiled));
+        $imports = [];
+        $rebuilt = '';
+        $count = count($tokens);
+        $braceDepth = 0;
+
+        for ($i = 0; $i < $count; $i++) {
+            $token = $tokens[$i];
+
+            if ($token->text === '{') {
+                $braceDepth++;
+                $rebuilt .= $token->text;
+
+                continue;
+            }
+
+            if ($token->text === '}') {
+                $braceDepth = max(0, $braceDepth - 1);
+                $rebuilt .= $token->text;
+
+                continue;
+            }
+
+            // Only hoist namespace import `use` statements at brace depth 0, NOT closure `use ($var)`.
+            if ($braceDepth === 0 && $token->is(T_USE)) {
+                $nextNonWs = self::nextNonWhitespace($tokens, $i + 1);
+
+                if ($nextNonWs !== null && $tokens[$nextNonWs]->text !== '(') {
+                    $stmt = $token->text;
+                    $j = $i + 1;
+
+                    while ($j < $count && $tokens[$j]->text !== ';') {
+                        $stmt .= $tokens[$j]->text;
+                        $j++;
+                    }
+
+                    if ($j < $count && $tokens[$j]->text === ';') {
+                        $stmt .= ';';
+                        $imports[] = trim($stmt);
+                        $i = $j;
+
+                        continue;
+                    }
+                }
+            }
+
+            $rebuilt .= $token->text;
+        }
+
+        return [implode("\n", array_unique($imports)), $rebuilt];
+    }
+
+    /**
+     * @param  list<PhpToken>  $tokens
+     */
+    private static function nextNonWhitespace(array $tokens, int $start): ?int
+    {
+        $count = count($tokens);
+
+        for ($i = $start; $i < $count; $i++) {
+            if (! $tokens[$i]->is([T_WHITESPACE, T_COMMENT, T_DOC_COMMENT])) {
+                return $i;
+            }
+        }
+
+        return null;
+    }
+}

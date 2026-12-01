@@ -4,39 +4,177 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance;
 
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
+use Illuminate\View\Factory as ViewFactory;
+use Olgun\PagePerformance\Blade\BladeCompiler;
+use Olgun\PagePerformance\Blade\BladeConfig;
+use Olgun\PagePerformance\Blade\BladeRuntime;
+use Olgun\PagePerformance\Blade\ComponentResolver;
+use Olgun\PagePerformance\Blade\SpeculationRules;
+use Olgun\PagePerformance\Console\AuditPerformance;
 use Olgun\PagePerformance\Console\MeasurePages;
 use Olgun\PagePerformance\Console\MeasureRequests;
 
 /**
- * Registers the two commands and nothing else.
+ * Registers the Blade component optimizer and the console measurement/audit commands.
  *
- * NOTHING IS BOUND, NO LISTENER IS REGISTERED, NO MIDDLEWARE IS ADDED. That is
- * the whole answer to "what does this cost in production": there is no
- * production code path into it. The collector is constructed by the command,
- * for the duration of the command, and unsubscribes in a `finally`.
- *
- * A provider that registered a `DB::listen` or a Livewire hook would cost a
- * branch on every request forever and would need an environment gate that can
- * be set wrong. This has neither.
+ * ZERO PROFILING OVERHEAD IN PRODUCTION: no `DB::listen`, no Livewire listener,
+ * no HTTP client listener, no global middleware, and no wildcard `View::composer('*')`
+ * are registered during web requests. Profilers attach ONLY for the duration of
+ * `perf:pages` / `perf:requests` and detach in a `finally`.
  */
 final class PagePerformanceServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
         $this->mergeConfigFrom(__DIR__.'/../config/page-performance.php', 'page-performance');
+
+        $this->app->singleton(BladeConfig::class);
+
+        $this->app->singleton(BladeRuntime::class, function (Application $app): BladeRuntime {
+            /** @var ViewFactory $view */
+            $view = $app->make('view');
+            /** @var LaravelBladeCompiler $blade */
+            $blade = $app->make('blade.compiler');
+
+            $compiledRoot = config()->string('view.compiled', storage_path('framework/views'));
+            $cacheDir = rtrim($compiledRoot, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.'perf-blade';
+            $memoLimit = config()->integer('page-performance.blade.memo_limit', 2_048);
+
+            return new BladeRuntime($app, $view, $blade, $cacheDir, $memoLimit);
+        });
+
+        $this->app->singleton(BladeCompiler::class, function (Application $app): BladeCompiler {
+            /** @var LaravelBladeCompiler $blade */
+            $blade = $app->make('blade.compiler');
+            /** @var BladeConfig $config */
+            $config = $app->make(BladeConfig::class);
+            /** @var BladeRuntime $runtime */
+            $runtime = $app->make(BladeRuntime::class);
+
+            $compiler = new BladeCompiler($blade, $config, $runtime);
+
+            if (! config()->boolean('page-performance.blade.enabled', true)) {
+                $compiler->disable();
+            }
+
+            if (config()->boolean('page-performance.blade.strict_fold', false)) {
+                $compiler->strictFold(true);
+            }
+
+            return $compiler;
+        });
     }
 
     public function boot(): void
     {
+        $this->configureBladePaths();
+        $this->registerBladeDirectives();
+        $this->registerBladePrecompiler();
+        $this->registerOctaneFlush();
+
         if (! $this->app->runningInConsole()) {
             return;
         }
 
-        $this->commands([MeasurePages::class, MeasureRequests::class]);
+        $this->commands([
+            MeasurePages::class,
+            MeasureRequests::class,
+            AuditPerformance::class,
+        ]);
 
         $this->publishes([
             __DIR__.'/../config/page-performance.php' => config_path('page-performance.php'),
         ], 'page-performance-config');
+    }
+
+    private function configureBladePaths(): void
+    {
+        /** @var BladeConfig $bladeConfig */
+        $bladeConfig = $this->app->make(BladeConfig::class);
+
+        if (config()->boolean('page-performance.blade.auto_vendor_anonymous', false)) {
+            $bladeConfig->includeVendorAnonymous(true);
+        }
+
+        /** @var array<int|string, mixed> $paths */
+        $paths = config()->array('page-performance.blade.paths', []);
+
+        foreach ($paths as $key => $entry) {
+            if (is_string($entry)) {
+                $bladeConfig->in($entry);
+            } elseif (is_string($key) && is_array($entry)) {
+                $bladeConfig->in(
+                    path: $key,
+                    compile: (bool) ($entry['compile'] ?? true),
+                    memo: (bool) ($entry['memo'] ?? false),
+                    fold: (bool) ($entry['fold'] ?? false),
+                );
+            }
+        }
+    }
+
+    private function registerBladeDirectives(): void
+    {
+        Blade::directive('perf', static fn (): string => '');
+
+        Blade::directive('perfSpeculationRules', static function (string $expression): string {
+            $expr = trim($expression);
+
+            if ($expr === '') {
+                return sprintf('<?php echo \\%s::render(); ?>', SpeculationRules::class);
+            }
+
+            return sprintf('<?php echo \\%s::render(%s); ?>', SpeculationRules::class, $expr);
+        });
+
+        // Register @blaze / @unblaze / @endunblaze only when upstream livewire/blaze is absent.
+        if (! ComponentResolver::upstreamBlazeInstalled()) {
+            Blade::directive('blaze', static fn (): string => '');
+
+            Blade::directive('unblaze', static function (string $expression): string {
+                $expr = trim($expression);
+                $scopePhp = $expr === ''
+                    ? '[]'
+                    : '(static fn (array $scope = []): array => $scope)('.$expr.')';
+
+                return '<?php $__perfScopeStack[] = $scope ?? null; $scope = '.$scopePhp.'; ?>';
+            });
+
+            Blade::directive('endunblaze', static fn (): string => '<?php $scope = array_pop($__perfScopeStack); ?>');
+        }
+    }
+
+    private function registerBladePrecompiler(): void
+    {
+        // prepareStringsForCompilationUsing runs BEFORE Laravel's compileComponentTags(),
+        // so our optimizer sees raw `<x-...>` tags before Blade rewrites them to @component().
+        Blade::prepareStringsForCompilationUsing(function (string $template): string {
+            /** @var BladeCompiler $compiler */
+            $compiler = $this->app->make(BladeCompiler::class);
+
+            return $compiler->compile($template);
+        });
+    }
+
+    private function registerOctaneFlush(): void
+    {
+        /** @var list<string> $octaneEvents */
+        $octaneEvents = [
+            implode('\\', ['Laravel', 'Octane', 'Events', 'RequestTerminated']),
+            implode('\\', ['Laravel', 'Octane', 'Events', 'OperationTerminated']),
+        ];
+
+        foreach ($octaneEvents as $eventClass) {
+            if (class_exists($eventClass)) {
+                Event::listen($eventClass, static function (): void {
+                    PagePerformance::flushState();
+                });
+            }
+        }
     }
 }

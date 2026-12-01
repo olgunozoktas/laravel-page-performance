@@ -37,9 +37,11 @@ final readonly class MeasurableRequest
         public ?array $json = null,
     ) {}
 
-    public static function page(string $name, string $path): self
+    public static function page(string $name, string $path, ?string $host = null): self
     {
-        return new self($name, 'GET', $path);
+        $headers = $host !== null && $host !== '' ? ['Host' => $host] : [];
+
+        return new self($name, 'GET', $path, $headers);
     }
 
     /**

@@ -16,6 +16,9 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Olgun\PagePerformance\Audit\HtmlAuditor;
+use Olgun\PagePerformance\Blade\BladeProfiler;
+use Olgun\PagePerformance\Blade\BladeRuntime;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -66,11 +69,13 @@ final class PageMeasurer
         private ?Authenticatable $actingAs = null,
         private ?Watchdog $watchdog = null,
         private ?RequestSandbox $sandbox = null,
+        private ?string $host = null,
+        private bool $auditHtml = true,
     ) {}
 
     public function measure(MeasurableRoute $route): PageResult
     {
-        return $this->measureAs($route, MeasurableRequest::page($route->name, $route->path()));
+        return $this->measureAs($route, MeasurableRequest::page($route->name, $route->path(), $this->host));
     }
 
     /**
@@ -100,18 +105,25 @@ final class PageMeasurer
         $profile = new LivewireProfile;
         $profile->subscribe();
 
+        $bladeProfiler = new BladeProfiler;
+        $bladeRuntime = app()->bound(BladeRuntime::class) ? app(BladeRuntime::class) : null;
+
+        if ($bladeRuntime instanceof BladeRuntime) {
+            $bladeRuntime->attachProfiler($bladeProfiler);
+        }
+
         try {
             $cold = 0.0;
 
             for ($i = 0; $i < max(1, $this->warmup); $i++) {
-                $warm = $this->once($request, $profile);
+                $warm = $this->once($request, $profile, $bladeProfiler, $bladeRuntime);
                 $cold = $i === 0 ? $warm->wallMs : $cold;
             }
 
             $runs = [];
 
             for ($i = 0; $i < max(1, $this->iterations); $i++) {
-                $runs[] = $this->once($request, $profile);
+                $runs[] = $this->once($request, $profile, $bladeProfiler, $bladeRuntime);
             }
 
             return new PageResult($route, $cold, $runs, queryBudget: $queryBudget, budgetsApply: $budgetsApply);
@@ -123,6 +135,10 @@ final class PageMeasurer
             return PageResult::failed($route, Str::limit($throwable->getMessage(), 120));
         } finally {
             $profile->unsubscribe();
+
+            if ($bladeRuntime instanceof BladeRuntime) {
+                $bladeRuntime->attachProfiler(null);
+            }
         }
     }
 
@@ -171,11 +187,13 @@ final class PageMeasurer
         });
     }
 
-    private function once(MeasurableRequest $request, LivewireProfile $profile): RequestMeasurement
+    private function once(MeasurableRequest $request, LivewireProfile $profile, BladeProfiler $bladeProfiler, ?BladeRuntime $bladeRuntime): RequestMeasurement
     {
         $path = $request->path;
         $followed = null;
         $profile->reset();
+        $bladeRuntime?->flushState();
+        $bladeProfiler->reset();
         $this->listenOnce();
         $this->records = [];
         $this->outbound->reset();
@@ -200,6 +218,8 @@ final class PageMeasurer
                 $this->outbound->reset();
                 $this->records = [];
                 $profile->reset();
+                $bladeRuntime?->flushState();
+                $bladeProfiler->reset();
                 $started = hrtime(true);
                 $response = $this->send($request->withPath($next));
                 $wallMs = (hrtime(true) - $started) / 1e6;
@@ -209,6 +229,10 @@ final class PageMeasurer
 
         $body = $response->getContent();
         $html = is_string($body) ? $body : '';
+
+        /** @var array<string, bool> $htmlChecks */
+        $htmlChecks = config()->array('page-performance.html_checks', []);
+        $htmlAudit = $this->auditHtml ? HtmlAuditor::audit($html, $htmlChecks) : null;
 
         return new RequestMeasurement(
             status: $response->getStatusCode(),
@@ -224,6 +248,10 @@ final class PageMeasurer
             // Named so a row cannot silently report another URL's numbers.
             followedTo: $followed,
             childMs: $profile->childMilliseconds(),
+            htmlAudit: $htmlAudit,
+            bladeProfile: $bladeProfiler->totalRenders() > 0 || $bladeProfiler->foldedCount() > 0
+                ? $bladeProfiler->toArray()
+                : [],
         );
     }
 

@@ -79,6 +79,7 @@ final readonly class PageReport
         private ?OpcacheState $opcache = null,
         private ?LoadState $loadState = null,
         private bool $requests = false,
+        private ?string $host = null,
     ) {}
 
     /**
@@ -123,7 +124,7 @@ final readonly class PageReport
     {
         $failures = count(array_filter($this->results, static fn (PageResult $r): bool => ! $r->measured()));
 
-        return [
+        $conditions = [
             'Mode' => sprintf(
                 'in-process · %d warmup + %d measured · median reported · cold shown separately',
                 config()->integer('page-performance.warmup', 1),
@@ -156,6 +157,12 @@ final readonly class PageReport
             'Budgets' => 'NOT evaluated here — they are calibrated on the seeded fixture, this reads live data',
             'Not measured' => 'network, TLS, browser render, opcache-warm production, concurrency, mutations',
         ];
+
+        if ($this->host !== null && $this->host !== '') {
+            $conditions['Host'] = $this->host;
+        }
+
+        return $conditions;
     }
 
     private function answeredCount(bool $withThePage): int
@@ -435,6 +442,16 @@ final readonly class PageReport
             ];
         }
 
+        if ($run->htmlAudit !== null) {
+            foreach ($run->htmlAudit->findings as $htmlFinding) {
+                $found[] = [
+                    'finding' => $htmlFinding->label,
+                    'evidence' => $htmlFinding->evidence,
+                    'where' => '',
+                ];
+            }
+        }
+
         if ($result->isNoisy()) {
             $found[] = [
                 'finding' => 'noisy-measurement',
@@ -490,6 +507,16 @@ final readonly class PageReport
      */
     public function toArray(): array
     {
+        $blade = [];
+
+        foreach ($this->sorted() as $result) {
+            $run = $result->representative();
+
+            if ($run instanceof RequestMeasurement && $run->bladeProfile !== []) {
+                $blade[$result->route->label()] = $run->bladeProfile;
+            }
+        }
+
         return [
             'conditions' => $this->conditions(),
             'opcache_warning' => $this->opcacheWarning(),
@@ -498,7 +525,9 @@ final readonly class PageReport
             'rows' => $this->rows(),
             'finding_columns' => self::FINDING_COLUMNS,
             'findings' => $this->findingRows(new EditorLink(null, '', false)),
+            'characteristics' => $this->characteristicRows(new EditorLink(null, '', false)),
             'finding_pages' => $this->findingPages(),
+            'blade' => $blade,
             'skipped' => array_map(static fn (MeasurableRoute $r): array => ['route' => $r->name, 'reason' => $r->skipReason], $this->skipped),
         ];
     }
