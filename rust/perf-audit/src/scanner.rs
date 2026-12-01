@@ -30,8 +30,10 @@ pub fn scan_parallel(
     let cursor = AtomicUsize::new(0);
     let mut all_findings: Vec<Finding> = Vec::new();
 
-    // Lock-free AtomicUsize work-stealing keeps all CPU cores busy even when
-    // large Blade templates cluster inside one directory.
+    // Chunked lock-free work-stealing reduces atomic cache-line contention while
+    // keeping all CPU cores busy even when large templates cluster in one directory.
+    const CHUNK: usize = 4;
+
     thread::scope(|scope| {
         let mut handles = Vec::with_capacity(workers);
 
@@ -43,27 +45,29 @@ pub fn scan_parallel(
             handles.push(scope.spawn(move || {
                 let mut local = Vec::new();
                 loop {
-                    let idx = cursor_ref.fetch_add(1, Ordering::Relaxed);
-                    if idx >= files_ref.len() {
+                    let start = cursor_ref.fetch_add(CHUNK, Ordering::Relaxed);
+                    if start >= files_ref.len() {
                         break;
                     }
-                    let path = &files_ref[idx];
-                    let Ok(source) = fs::read_to_string(path) else {
-                        continue;
-                    };
-                    let rel = path
-                        .strip_prefix(base_ref)
-                        .unwrap_or(path)
-                        .to_string_lossy()
-                        .replace('\\', "/");
+                    let end = (start + CHUNK).min(files_ref.len());
+                    for path in &files_ref[start..end] {
+                        let Ok(source) = fs::read_to_string(path) else {
+                            continue;
+                        };
+                        let rel = path
+                            .strip_prefix(base_ref)
+                            .unwrap_or(path)
+                            .to_string_lossy()
+                            .replace('\\', "/");
 
-                    for f in scan_source(&rel, &source) {
-                        if let Some(cat) = category {
-                            if f.category != cat {
-                                continue;
+                        for f in scan_source(&rel, &source) {
+                            if let Some(cat) = category {
+                                if f.category != cat {
+                                    continue;
+                                }
                             }
+                            local.push(f);
                         }
-                        local.push(f);
                     }
                 }
                 local
@@ -120,8 +124,12 @@ fn walk_dir(dir: &Path, out: &mut Vec<PathBuf>) {
     };
 
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-        if path.is_dir() {
+        let is_dir = ft.is_dir() || (ft.is_symlink() && path.is_dir());
+        if is_dir {
             if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
                 if SKIP_DIRS.contains(&name) {
                     continue;

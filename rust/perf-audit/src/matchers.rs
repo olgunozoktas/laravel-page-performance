@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 pub fn contains_ascii_icase(haystack: &str, needle_lower: &str) -> bool {
     let h = haystack.as_bytes();
     let n = needle_lower.as_bytes();
@@ -7,23 +9,31 @@ pub fn contains_ascii_icase(haystack: &str, needle_lower: &str) -> bool {
     if h.len() < n.len() {
         return false;
     }
-    let first = n[0];
+    let first_lo = n[0];
+    let first_hi = first_lo.to_ascii_uppercase();
     let last_start = h.len() - n.len();
     let mut i = 0;
     while i <= last_start {
-        if h[i].to_ascii_lowercase() == first {
-            let mut matched = true;
-            for j in 1..n.len() {
-                if h[i + j].to_ascii_lowercase() != n[j] {
-                    matched = false;
-                    break;
-                }
-            }
-            if matched {
+        let b = h[i];
+        if (b == first_lo || b == first_hi) && h[i..i + n.len()].eq_ignore_ascii_case(n) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+pub fn has_model_import(source: &str, short: &str) -> bool {
+    const PREFIX: &str = "use App\\Models\\";
+    let mut offset = 0;
+    while let Some(pos) = source[offset..].find(PREFIX) {
+        let after = &source[offset + pos + PREFIX.len()..];
+        if let Some(rest) = after.strip_prefix(short) {
+            if rest.starts_with(';') || rest.starts_with(' ') || rest.starts_with('\t') {
                 return true;
             }
         }
-        i += 1;
+        offset += pos + PREFIX.len();
     }
     false
 }
@@ -45,7 +55,10 @@ pub fn has_fold_true(source: &str) -> bool {
     false
 }
 
-pub fn strip_unblaze_and_comments(source: &str) -> String {
+pub fn strip_unblaze_and_comments(source: &str) -> Cow<'_, str> {
+    if !source.contains("@unblaze") {
+        return Cow::Borrowed(source);
+    }
     let mut out = String::with_capacity(source.len());
     let mut rest = source;
     while let Some(pos) = rest.find("@unblaze") {
@@ -58,7 +71,7 @@ pub fn strip_unblaze_and_comments(source: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    Cow::Owned(out)
 }
 
 pub fn has_app_prop(source: &str) -> bool {

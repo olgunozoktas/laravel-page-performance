@@ -29,7 +29,7 @@ final readonly class SvgSpriteDeduplicator
         int $minInnerBytes = self::DEFAULT_MIN_INNER_BYTES,
         int $minOccurrences = self::DEFAULT_MIN_OCCURRENCES,
     ): array {
-        if (! str_contains($html, '<svg')) {
+        if (stripos($html, '<svg') === false) {
             return ['html' => $html, 'hoisted' => 0, 'replaced' => 0, 'bytes_saved' => 0];
         }
 
@@ -102,13 +102,19 @@ final readonly class SvgSpriteDeduplicator
             return ['html' => $html, 'hoisted' => 0, 'replaced' => 0, 'bytes_saved' => 0];
         }
 
-        // Apply replacements from end to start so byte offsets remain exact.
-        usort($edits, static fn (array $a, array $b): int => $b['start'] <=> $a['start']);
-        $updated = $html;
+        // Apply all replacements in a single O(N) chunk assembly pass (avoiding O(N*M) string reallocations).
+        usort($edits, static fn (array $a, array $b): int => $a['start'] <=> $b['start']);
+        $chunks = [];
+        $cursor = 0;
 
         foreach ($edits as $edit) {
-            $updated = substr($updated, 0, $edit['start']).$edit['replacement'].substr($updated, $edit['start'] + $edit['length']);
+            $chunks[] = substr($html, $cursor, $edit['start'] - $cursor);
+            $chunks[] = $edit['replacement'];
+            $cursor = $edit['start'] + $edit['length'];
         }
+
+        $chunks[] = substr($html, $cursor);
+        $updated = implode('', $chunks);
 
         $sprite = self::buildSprite($symbols);
         $bodyClose = strripos($updated, '</body>');

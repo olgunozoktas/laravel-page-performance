@@ -22,7 +22,7 @@ use Throwable;
  * - Automatic dependency recording via {@see FoldManifest} and 15+ unsafe state guards via
  *   {@see FoldSafetyChecker}.
  */
-final readonly class BladeFolder
+final class BladeFolder
 {
     private const string UNBLAZE_MARKER_PREFIX = '<!--__PERF_UNBLAZE_';
 
@@ -32,12 +32,20 @@ final readonly class BladeFolder
 
     private const string VERBATIM_MARKER_SUFFIX = '__-->';
 
+    private ?BladeWrapper $wrapper = null;
+
+    /** @var array<string, list<string>> */
+    private array $unsafeReasonsCache = [];
+
+    /** @var array<string, list<string>> */
+    private array $safePropsCache = [];
+
     public function __construct(
-        private LaravelBladeCompiler $blade,
-        private BladeRuntime $runtime,
-        private bool $strict = false,
-        private bool $autoSafeFold = false,
-        private ?FoldManifest $manifest = null,
+        private readonly LaravelBladeCompiler $blade,
+        private readonly BladeRuntime $runtime,
+        private readonly bool $strict = false,
+        private readonly bool $autoSafeFold = false,
+        private readonly ?FoldManifest $manifest = null,
     ) {}
 
     /**
@@ -60,7 +68,8 @@ final readonly class BladeFolder
         array $unsafe = [],
         bool $hasAwareDescendants = false,
     ): ?string {
-        $reasons = FoldSafetyChecker::unsafeFoldReasons($source);
+        $sourceKey = hash('xxh128', $source);
+        $reasons = $this->unsafeReasonsCache[$sourceKey] ??= FoldSafetyChecker::unsafeFoldReasons($source);
 
         if ($reasons !== []) {
             if ($this->strict) {
@@ -70,7 +79,7 @@ final readonly class BladeFolder
             return null;
         }
 
-        if (! $this->canFoldCall($tag, $source, $parsed, $safe, $unsafe)) {
+        if (! $this->canFoldCall($tag, $source, $sourceKey, $parsed, $safe, $unsafe)) {
             return null;
         }
 
@@ -113,6 +122,7 @@ final readonly class BladeFolder
     private function canFoldCall(
         ComponentTag $tag,
         string $source,
+        string $sourceKey,
         DirectiveParser $parsed,
         array $safe,
         array $unsafe,
@@ -189,7 +199,9 @@ final readonly class BladeFolder
         $effectiveSafe = $safe;
 
         if ($this->autoSafeFold && $parsed->props !== []) {
-            foreach (FoldSafePropAnalyzer::safeProps($source, $parsed->props) as $inferredProp) {
+            $inferred = $this->safePropsCache[$sourceKey] ??= FoldSafePropAnalyzer::safeProps($source, $parsed->props);
+
+            foreach ($inferred as $inferredProp) {
                 if (! in_array($inferredProp, $unsafe, true) && ! in_array(Str::kebab($inferredProp), $unsafe, true)) {
                     $effectiveSafe[] = $inferredProp;
                 }
@@ -320,13 +332,12 @@ final readonly class BladeFolder
         ComponentTag $tag,
         FoldPlaceholderEngine $engine,
     ): string {
-        $wrapper = new BladeWrapper($this->blade);
         $functionName = '__perf_fold_'.hash('xxh128', $path.'|'.$source);
-        $php = $wrapper->wrap($source, $path, folding: true, customFunctionName: $functionName);
-
-        $code = preg_replace('/^\s*<\?php\b/', '', $php) ?? $php;
 
         if (! function_exists($functionName)) {
+            $this->wrapper ??= new BladeWrapper($this->blade);
+            $php = $this->wrapper->wrap($source, $path, folding: true, customFunctionName: $functionName);
+            $code = preg_replace('/^\s*<\?php\b/', '', $php) ?? $php;
             eval($code);
         }
 

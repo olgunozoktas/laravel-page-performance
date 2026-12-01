@@ -218,11 +218,11 @@ final class BladeCompiler
         if ($strategy['memo'] && ($compiledTag->selfClosing || $compiledTag->hasStaticSlotsOnly())) {
             $persistent = $this->config->shouldUsePersistentMemo() && $strategy['isPure'];
 
-            return $this->emitMemoizedCall($compiledTag, $path, $strategy['isLeaf'], $strategy['usesThis'], $persistent, $isNestedSelf);
+            return $this->emitMemoizedCall($compiledTag, $path, $fn, $strategy['isLeaf'], $strategy['usesThis'], $persistent, $isNestedSelf);
         }
 
         // Strategy 3: Direct compiled PHP function invocation.
-        return $this->emitFunctionCall($compiledTag, $path, 'compiled', $strategy['isLeaf'], $strategy['usesThis'], $isNestedSelf);
+        return $this->emitFunctionCall($compiledTag, $path, 'compiled', $strategy['isLeaf'], $strategy['usesThis'], $isNestedSelf, $fn);
     }
 
     /**
@@ -257,14 +257,14 @@ final class BladeCompiler
         );
     }
 
-    private function emitMemoizedCall(ComponentTag $tag, string $path, bool $isLeaf = false, bool $usesThis = true, bool $persistent = false, bool $isNestedSelf = false): string
+    private function emitMemoizedCall(ComponentTag $tag, string $path, string $fn, bool $isLeaf = false, bool $usesThis = true, bool $persistent = false, bool $isNestedSelf = false): string
     {
         $attrPhp = AttributePhpEmitter::compile($tag->attributes);
         $slotFingerprint = $tag->selfClosing
             ? ''
             : hash('xxh128', $tag->defaultSlot.'|'.serialize($tag->namedSlots));
 
-        $innerCall = $this->emitFunctionCall($tag, $path, 'memoized', $isLeaf, $usesThis, $isNestedSelf);
+        $innerCall = $this->emitFunctionCall($tag, $path, 'memoized', $isLeaf, $usesThis, $isNestedSelf, $fn, '$__perfMemoAttrs');
         $nameExport = var_export($tag->name, true);
         $pathExport = var_export($path, true);
         $slotFpExport = var_export($slotFingerprint, true);
@@ -272,10 +272,10 @@ final class BladeCompiler
 
         return implode('', [
             '<?php $__perfRt = \\Olgun\\PagePerformance\\Blade\\BladeRuntime::instance(); ',
-            sprintf('$__perfMemoKey = $__perfRt->memoKey(%s, %s, %s%s); ', $nameExport, $attrPhp, $slotFpExport, $persistArg),
-            sprintf('if ($__perfMemoKey !== null && $__perfRt->memoHas($__perfMemoKey%s)): ', $persistArg),
-            sprintf('$__perfRt->recordMemoHit(%s, %s); ', $nameExport, $pathExport),
-            sprintf('echo $__perfRt->memoGet($__perfMemoKey%s); ', $persistArg),
+            sprintf('$__perfMemoAttrs = %s; ', $attrPhp),
+            sprintf('$__perfMemoKey = $__perfRt->memoKey(%s, $__perfMemoAttrs, %s%s); ', $nameExport, $slotFpExport, $persistArg),
+            sprintf('$__perfMemoHit = $__perfMemoKey !== null ? $__perfRt->memoFetch($__perfMemoKey, %s, %s%s) : null; ', $nameExport, $pathExport, $persistArg),
+            'if ($__perfMemoHit !== null): echo $__perfMemoHit; ',
             'else: ob_start(); ?>',
             $innerCall,
             '<?php $__perfMemoHtml = (string) ob_get_clean(); ',
@@ -284,14 +284,14 @@ final class BladeCompiler
         ]);
     }
 
-    private function emitFunctionCall(ComponentTag $tag, string $path, string $strategyName, bool $isLeaf = false, bool $usesThis = true, bool $isNestedSelf = false): string
+    private function emitFunctionCall(ComponentTag $tag, string $path, string $strategyName, bool $isLeaf = false, bool $usesThis = true, bool $isNestedSelf = false, ?string $fn = null, ?string $precomputedAttrs = null): string
     {
-        $fn = BladeWrapper::functionName($path);
+        $fn ??= BladeWrapper::functionName($path);
         $hash = substr($fn, strlen('perf_blade_'));
         $pathExport = var_export($path, true);
         $nameExport = var_export($tag->name, true);
         $strategyExport = var_export($strategyName, true);
-        $attrPhp = AttributePhpEmitter::compile($tag->attributes);
+        $attrPhp = $precomputedAttrs ?? AttributePhpEmitter::compile($tag->attributes);
         $thisExpr = $usesThis ? '$__this ?? (isset($this) ? $this : null)' : 'null';
 
         $slotsVar = '$__perfSlots_'.$hash;

@@ -18,18 +18,27 @@ namespace Olgun\PagePerformance\Audit;
 final readonly class ExtendedCodeRules
 {
     /**
-     * @param  list<string>  $lines
+     * @param  list<string>|null  $lines
      * @return list<AuditFinding>
      */
-    public static function scan(string $relativePath, string $source, array $lines, bool $isBlade, bool $inPhpClass): array
+    public static function scan(string $relativePath, string $source, ?array $lines, bool $isBlade, bool $inPhpClass): array
     {
         $findings = [];
 
         if ($isBlade) {
-            self::scanBlade($relativePath, $lines, $findings);
+            $hasLivewireTag = str_contains($source, '<livewire:') || str_contains($source, '@livewire(');
+            $hasScrollOrResize = stripos($source, 'scroll') !== false || stripos($source, 'resize') !== false;
+            $hasSvg = stripos($source, '<svg') !== false;
+            $hasXSlot = str_contains($source, '<x-slot');
+
+            if ($hasLivewireTag || $hasScrollOrResize || $hasSvg || $hasXSlot) {
+                $lines ??= explode("\n", $source);
+                self::scanBlade($relativePath, $lines, $findings, $hasLivewireTag, $hasScrollOrResize, $hasSvg, $hasXSlot);
+            }
         }
 
-        if ($inPhpClass) {
+        if ($inPhpClass && (str_contains($source, 'function render') || str_contains($source, '::all(') || str_contains($source, '->get()'))) {
+            $lines ??= explode("\n", $source);
             self::scanLivewirePhp($relativePath, $lines, $findings);
         }
 
@@ -40,8 +49,16 @@ final readonly class ExtendedCodeRules
      * @param  list<string>  $lines
      * @param  list<AuditFinding>  $findings
      */
-    private static function scanBlade(string $relativePath, array $lines, array &$findings): void
-    {
+    private static function scanBlade(
+        string $relativePath,
+        array $lines,
+        array &$findings,
+        bool $hasLivewireTag,
+        bool $hasScrollOrResize,
+        bool $hasSvg,
+        bool $hasXSlot,
+    ): void {
+        $trackLoops = $hasLivewireTag || $hasSvg;
         $loopDepth = 0;
         $condDepth = 0;
         $lineCount = count($lines);
@@ -50,28 +67,28 @@ final readonly class ExtendedCodeRules
             $line = $lines[$i];
             $n = $i + 1;
 
-            if (str_contains($line, '@for') && preg_match('/@(?:foreach|forelse|for)\s*\(/', $line) === 1) {
-                $loopDepth++;
-            }
+            if ($trackLoops) {
+                if (str_contains($line, '@for') && preg_match('/@(?:foreach|forelse|for)\s*\(/', $line) === 1) {
+                    $loopDepth++;
+                }
 
-            if (str_contains($line, '@endfor') && preg_match('/@(?:endforeach|endforelse|endfor)\b/', $line) === 1) {
-                $loopDepth = max(0, $loopDepth - 1);
-            }
-
-            if (str_contains($line, '@if') || str_contains($line, '@unless')) {
-                if (preg_match('/@(?:if|unless)\s*\(/', $line) === 1) {
-                    $condDepth++;
+                if (str_contains($line, '@endfor') && preg_match('/@(?:endforeach|endforelse|endfor)\b/', $line) === 1) {
+                    $loopDepth = max(0, $loopDepth - 1);
                 }
             }
 
-            if (str_contains($line, '@endif') || str_contains($line, '@endunless')) {
-                if (preg_match('/@(?:endif|endunless)\b/', $line) === 1) {
+            if ($hasXSlot) {
+                if ((str_contains($line, '@if') || str_contains($line, '@unless')) && preg_match('/@(?:if|unless)\s*\(/', $line) === 1) {
+                    $condDepth++;
+                }
+
+                if ((str_contains($line, '@endif') || str_contains($line, '@endunless')) && preg_match('/@(?:endif|endunless)\b/', $line) === 1) {
                     $condDepth = max(0, $condDepth - 1);
                 }
             }
 
             // 1. livewire-unkeyed-loop
-            if ($loopDepth > 0 && (str_contains($line, '<livewire:') || str_contains($line, '@livewire('))) {
+            if ($hasLivewireTag && $loopDepth > 0 && (str_contains($line, '<livewire:') || str_contains($line, '@livewire('))) {
                 $window = self::joinWindow($lines, $i, 2);
 
                 if (! str_contains($window, ':key') && ! str_contains($window, 'wire:key') && ! str_contains($window, 'key(')) {
@@ -88,7 +105,7 @@ final readonly class ExtendedCodeRules
             }
 
             // 4. alpine-unthrottled-scroll-resize
-            if ((str_contains($line, 'scroll') || str_contains($line, 'resize'))
+            if ($hasScrollOrResize && (stripos($line, 'scroll') !== false || stripos($line, 'resize') !== false)
                 && preg_match('/(?:@|x-on:)(?:scroll|resize)\b([^=\s]*)\s*=/i', $line, $m) === 1) {
                 $modifiers = strtolower($m[1]);
 
@@ -106,7 +123,7 @@ final readonly class ExtendedCodeRules
             }
 
             // 5. blade-inline-svg-in-loop
-            if ($loopDepth > 0 && stripos($line, '<svg') !== false) {
+            if ($hasSvg && $loopDepth > 0 && stripos($line, '<svg') !== false) {
                 $window = self::joinWindow($lines, $i, 3);
 
                 if (stripos($window, '<use') === false && stripos($line, 'data-no-sprite') === false) {
@@ -123,7 +140,7 @@ final readonly class ExtendedCodeRules
             }
 
             // 6. blade-fold-conditional-slot
-            if ($condDepth > 0 && str_contains($line, '<x-slot')) {
+            if ($hasXSlot && $condDepth > 0 && str_contains($line, '<x-slot')) {
                 $findings[] = new AuditFinding(
                     file: $relativePath,
                     line: $n,

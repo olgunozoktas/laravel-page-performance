@@ -127,6 +127,23 @@ Measured across a **3,178-file / 628-component** Laravel + Livewire codebase (`2
 | **Compile-time HTML whitespace** (`50`-card grid) | `22,200 B` | **`16,050 B`** | **`-27.7%`** (`0 ms` runtime) | `BladeWhitespaceCompactor` (`minifyWhitespace(true)`) |
 | **Inline SVG icon payload** (`48` repeated icons) | `15,840 B` | **`11,030 B`** | **`-30.4%`** (`-4,810 B`) | `SvgSpriteDeduplicator` / `DeduplicateSvgIcons` middleware (`60 B` hidden sprite) |
 
+#### Engine & Sweep Hot-Path Speedups (`v0.6.0` → `v0.7.0`)
+
+Measured on the same machine (`PHP 8.4`, Apple Silicon, median of 5–7 runs after warmup, 100% output & finding parity):
+
+| Hot Path | `v0.6.0` | `v0.7.0` | Speedup | Optimization |
+|---|---:|---:|---:|---|
+| **`QueryDigest::of()->toArray()`** (150 queries × 30) | `79.94 ms` | **`1.92 ms`** | **41.6x** (`-97.6%`) | Normalize once per unique SQL string + single `repeated()` pass |
+| **Compile-time `BladeFolder`** (150 folded calls) | `43.10 ms` | **`1.76 ms`** | **24.5x** (`-95.9%`) | Skip `BladeWrapper::wrap()` once function exists + cache safety & safe-prop checks |
+| **`TraceRecorder` flame chart** (2,000 nested spans + 100 SQL) | `17.50 ms` | **`2.30 ms`** | **7.6x** (`-86.9%`) | O(1) incremental parent `child_ms` accounting inside `stopSpan()` |
+| **`BladeAttributeBag::merge()`** (10,000 merges) | `27.38 ms` | **`6.12 ms`** | **4.5x** (`-77.6%`) | Empty-bag fast path + single-pass merge without intermediate arrays |
+| **`SvgSpriteDeduplicator`** (200 repeated SVGs, 92 KB HTML) | `3.31 ms` | **`0.79 ms`** | **4.2x** (`-76.1%`) | Single-pass `O(N)` chunk assembly (replaces `O(N·M)` `substr` loop) |
+| **`HtmlAuditor::audit()`** (92 KB HTML × 10) | `25.40 ms` | **`6.37 ms`** | **4.0x** (`-74.9%`) | Fast `stripos()` `<head>` extraction and tag/attribute pre-guards |
+| **PHP `CodeAuditor::scan()`** (400-file app, 210 findings) | `37.43 ms` | **`10.65 ms`** | **3.5x** (`-71.5%`) | File-level token pre-guards + lazy `explode("\n")` + single-scan class skip |
+| **Rust `perf-audit` scan** (400-file app, incl. process spawn) | `18.11 ms` | **`5.49 ms`** | **3.3x** (`-69.7%`) | `d_type` walking, chunked work-stealing, zero-alloc slice checks, file pre-guards |
+| **PHP `BladePlanAnalyzer` / Rust `--plan`** (50 components) | `4.04` / `6.90 ms` | **`1.55`** / **`2.71 ms`** | **2.6x** / **2.5x** | `Cow<'_, str>` zero-allocation comment/PHP stripping + single-pass `classify_file()` |
+| **`perf:pages` multi-run sweeps** | audits all N+1 runs | **median-only audit** | **~80% less RAM** | Zero-backtrace warmup, cached gzip bytes, release duplicate non-median HTML |
+
 ### 4. Version-by-Version Capability Matrix
 
 | Capability | `v0.2.0` | `v0.3.0` | `v0.4.0` | `v0.5.0` | `v0.6.0` |

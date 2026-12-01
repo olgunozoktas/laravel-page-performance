@@ -81,7 +81,9 @@ final readonly class FoldSafetyChecker
         $stripped = self::stripComments($source);
 
         // @unblaze blocks execute at runtime and are excluded from fold checks.
-        $withoutUnblaze = preg_replace('/@unblaze\b.*?@endunblaze\b/s', '', $stripped) ?? $stripped;
+        $withoutUnblaze = str_contains($stripped, '@unblaze')
+            ? (preg_replace('/@unblaze\b.*?@endunblaze\b/s', '', $stripped) ?? $stripped)
+            : $stripped;
         $reasons = [];
 
         foreach (self::UNSAFE_FOLD_PATTERNS as $pattern => $reason) {
@@ -96,7 +98,13 @@ final readonly class FoldSafetyChecker
     private static function stripComments(string $source): string
     {
         // Strip Blade comments first.
-        $clean = preg_replace('/\{\{--.*?--\}\}/s', '', $source) ?? $source;
+        $clean = str_contains($source, '{{--')
+            ? (preg_replace('/\{\{--.*?--\}\}/s', '', $source) ?? $source)
+            : $source;
+
+        if (! str_contains($clean, '//') && ! str_contains($clean, '/*')) {
+            return $clean;
+        }
 
         // Strip PHP line and block comments without touching string literals.
         return preg_replace('/(?<=[\s;])\/\/[^\n]*|\/\*.*?\*\//s', '', $clean) ?? $clean;

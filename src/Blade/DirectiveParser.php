@@ -102,6 +102,15 @@ final readonly class DirectiveParser
      */
     private static function splitProtectedSegments(string $source): array
     {
+        if (
+            ! str_contains($source, '{{--')
+            && ! str_contains($source, '@verbatim')
+            && ! str_contains($source, '@php')
+            && ! str_contains($source, '<?')
+        ) {
+            return [['protected' => false, 'text' => $source]];
+        }
+
         $pattern = '/(\{\{--.*?--\}\}|@verbatim\b.*?@endverbatim|@php\b(?:\s*\(.*?\))?.*?@endphp|<\?(?:php|=).*?\?>)/s';
         $parts = preg_split($pattern, $source, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
 
