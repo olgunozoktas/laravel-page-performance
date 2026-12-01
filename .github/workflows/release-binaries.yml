@@ -1,0 +1,49 @@
+name: Build Prebuilt Rust Audit Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: perf-audit-linux-x64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: perf-audit-linux-arm64
+          - os: macos-14
+            target: aarch64-apple-darwin
+            asset: perf-audit-darwin-arm64
+          - os: macos-13
+            target: x86_64-apple-darwin
+            asset: perf-audit-darwin-x64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build release perf-audit binary
+        run: cargo build --release --target ${{ matrix.target }} --manifest-path rust/perf-audit/Cargo.toml
+
+      - name: Copy binary asset
+        run: cp rust/perf-audit/target/${{ matrix.target }}/release/perf-audit ${{ matrix.asset }}
+
+      - name: Upload asset to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.ref_name }}" "${{ matrix.asset }}" --clobber

@@ -68,6 +68,16 @@ final class PagePerformance
         self::optimize()->autoSafeFold($enabled);
     }
 
+    public static function promoteStaticMemoToFold(bool $enabled = true): void
+    {
+        self::optimize()->promoteStaticMemoToFold($enabled);
+    }
+
+    public static function persistentMemo(bool $enabled = true): void
+    {
+        self::optimize()->persistentMemo($enabled);
+    }
+
     /**
      * Enable local/debug unified Blade + SQL + Memory flame-chart tracing.
      */

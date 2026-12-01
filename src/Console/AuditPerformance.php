@@ -20,6 +20,7 @@ final class AuditPerformance extends Command
     protected $signature = 'perf:audit
         {path? : Directory or file to audit (defaults to base_path())}
         {--category= : Filter findings by category (blade, livewire, alpine, cwv)}
+        {--changed : Audit only git-modified and untracked PHP/Blade files}
         {--engine=auto : Scanner engine to use (auto, php, rust)}
         {--json : Machine-readable JSON output}';
 
@@ -52,7 +53,19 @@ final class AuditPerformance extends Command
             return self::FAILURE;
         }
 
-        $result = $bridge->scan($target, $category, $engine);
+        $explicitFiles = $this->option('changed') === true ? $this->collectChangedFiles($target) : null;
+
+        if ($explicitFiles === []) {
+            if ($this->option('json') === true) {
+                $this->line(json_encode(['engine' => $engine === 'rust' ? 'rust' : 'php', 'files' => 0, 'elapsed_ms' => 0.0, 'count' => 0, 'findings' => []], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR));
+            } else {
+                $this->components->info('No modified PHP/Blade files to audit.');
+            }
+
+            return self::SUCCESS;
+        }
+
+        $result = $bridge->scan($target, $category, $engine, $explicitFiles);
 
         if ($this->option('json') === true) {
             $this->line(json_encode([
@@ -117,5 +130,48 @@ final class AuditPerformance extends Command
         }
 
         return stream_isatty($output->getStream());
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function collectChangedFiles(string $target): array
+    {
+        $root = is_dir($target) ? $target : dirname($target);
+        $cmd = sprintf('git -C %s status --porcelain 2>/dev/null', escapeshellarg($root));
+        $output = [];
+        $code = 0;
+        exec($cmd, $output, $code);
+
+        if ($code !== 0) {
+            return [];
+        }
+
+        $files = [];
+
+        foreach ($output as $line) {
+            if (strlen($line) < 4) {
+                continue;
+            }
+
+            $rel = trim(substr($line, 3));
+
+            if (str_contains($rel, ' -> ')) {
+                $parts = explode(' -> ', $rel);
+                $rel = end($parts);
+            }
+
+            if (! str_ends_with($rel, '.php')) {
+                continue;
+            }
+
+            $abs = rtrim($root, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.ltrim($rel, DIRECTORY_SEPARATOR);
+
+            if (is_file($abs)) {
+                $files[] = $abs;
+            }
+        }
+
+        return array_values(array_unique($files));
     }
 }

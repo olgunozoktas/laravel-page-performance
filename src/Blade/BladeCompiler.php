@@ -118,7 +118,10 @@ final class BladeCompiler
         return $foldedHeader.$result;
     }
 
-    private function transform(string $template, ComponentResolver $resolver, BladeFolder $folder, int $depth): string
+    /**
+     * @param  array<string, true>  $activeFns
+     */
+    private function transform(string $template, ComponentResolver $resolver, BladeFolder $folder, int $depth, array $activeFns = []): string
     {
         if ($depth > 16 || ! str_contains($template, '<x-')) {
             return $template;
@@ -136,7 +139,7 @@ final class BladeCompiler
         foreach ($tags as $tag) {
             $out .= substr($template, $cursor, $tag->startOffset - $cursor);
 
-            $replacement = $this->compileTag($tag, $resolver, $folder, $depth);
+            $replacement = $this->compileTag($tag, $resolver, $folder, $depth, $activeFns);
 
             if ($replacement === null) {
                 $original = substr($template, $tag->startOffset, $tag->endOffset - $tag->startOffset);
@@ -153,7 +156,10 @@ final class BladeCompiler
         return $out;
     }
 
-    private function compileTag(ComponentTag $tag, ComponentResolver $resolver, BladeFolder $folder, int $depth): ?string
+    /**
+     * @param  array<string, true>  $activeFns
+     */
+    private function compileTag(ComponentTag $tag, ComponentResolver $resolver, BladeFolder $folder, int $depth, array $activeFns = []): ?string
     {
         if ($tag->hasRawPhpAttributes) {
             return null;
@@ -171,14 +177,28 @@ final class BladeCompiler
             return null;
         }
 
+        $fn = BladeWrapper::functionName($path);
+        $isNestedSelf = isset($activeFns[$fn]);
+        $childActiveFns = $activeFns;
+        $childActiveFns[$fn] = true;
+
         // Detect `@aware` descendants BEFORE nested slots are compiled to PHP calls.
         $hasAwareDescendants = $strategy['fold'] && ! $tag->selfClosing && $resolver->hasAwareDescendant($tag);
 
         // Recursively optimize any nested `<x-...>` inside slots before folding/compiling.
-        $compiledTag = $this->compileNestedSlots($tag, $resolver, $folder, $depth + 1);
+        $compiledTag = $this->compileNestedSlots($tag, $resolver, $folder, $depth + 1, $childActiveFns);
 
-        // Strategy 1: Compile-time folding (static + dynamic pass-through + `@unblaze`).
-        if ($strategy['fold']) {
+        // Strategy 1: Compile-time folding (explicit `fold: true` OR auto-promoted
+        // 100%-static call of a pure `memo: true` component — 0 ms runtime, 0 memo RAM!).
+        $shouldTryFold = $strategy['fold'] || (
+            $strategy['memo']
+            && $this->config->shouldPromoteStaticMemoToFold()
+            && $strategy['isPure']
+            && $compiledTag->hasOnlyStaticInputs()
+            && ! $compiledTag->hasConditionalSlots
+        );
+
+        if ($shouldTryFold) {
             $folded = $folder->fold(
                 tag: $compiledTag,
                 path: $path,
@@ -194,27 +214,32 @@ final class BladeCompiler
             }
         }
 
-        // Strategy 2: Bounded request memoization (self-closing OR static-slot components).
+        // Strategy 2: Bounded request (or opt-in worker-persistent) memoization.
         if ($strategy['memo'] && ($compiledTag->selfClosing || $compiledTag->hasStaticSlotsOnly())) {
-            return $this->emitMemoizedCall($compiledTag, $path, $strategy['isLeaf'], $strategy['usesThis']);
+            $persistent = $this->config->shouldUsePersistentMemo() && $strategy['isPure'];
+
+            return $this->emitMemoizedCall($compiledTag, $path, $strategy['isLeaf'], $strategy['usesThis'], $persistent, $isNestedSelf);
         }
 
         // Strategy 3: Direct compiled PHP function invocation.
-        return $this->emitFunctionCall($compiledTag, $path, 'compiled', $strategy['isLeaf'], $strategy['usesThis']);
+        return $this->emitFunctionCall($compiledTag, $path, 'compiled', $strategy['isLeaf'], $strategy['usesThis'], $isNestedSelf);
     }
 
-    private function compileNestedSlots(ComponentTag $tag, ComponentResolver $resolver, BladeFolder $folder, int $depth): ComponentTag
+    /**
+     * @param  array<string, true>  $activeFns
+     */
+    private function compileNestedSlots(ComponentTag $tag, ComponentResolver $resolver, BladeFolder $folder, int $depth, array $activeFns): ComponentTag
     {
         if ($tag->selfClosing) {
             return $tag;
         }
 
-        $defaultSlot = $this->transform($tag->defaultSlot, $resolver, $folder, $depth);
+        $defaultSlot = $this->transform($tag->defaultSlot, $resolver, $folder, $depth, $activeFns);
         $namedSlots = [];
 
         foreach ($tag->namedSlots as $slotName => $slotData) {
             $namedSlots[$slotName] = [
-                'body' => $this->transform($slotData['body'], $resolver, $folder, $depth),
+                'body' => $this->transform($slotData['body'], $resolver, $folder, $depth, $activeFns),
                 'attributes' => $slotData['attributes'],
             ];
         }
@@ -232,33 +257,34 @@ final class BladeCompiler
         );
     }
 
-    private function emitMemoizedCall(ComponentTag $tag, string $path, bool $isLeaf = false, bool $usesThis = true): string
+    private function emitMemoizedCall(ComponentTag $tag, string $path, bool $isLeaf = false, bool $usesThis = true, bool $persistent = false, bool $isNestedSelf = false): string
     {
         $attrPhp = AttributePhpEmitter::compile($tag->attributes);
         $slotFingerprint = $tag->selfClosing
             ? ''
             : hash('xxh128', $tag->defaultSlot.'|'.serialize($tag->namedSlots));
 
-        $innerCall = $this->emitFunctionCall($tag, $path, 'memoized', $isLeaf, $usesThis);
+        $innerCall = $this->emitFunctionCall($tag, $path, 'memoized', $isLeaf, $usesThis, $isNestedSelf);
         $nameExport = var_export($tag->name, true);
         $pathExport = var_export($path, true);
         $slotFpExport = var_export($slotFingerprint, true);
+        $persistArg = $persistent ? ', true' : '';
 
         return implode('', [
             '<?php $__perfRt = \\Olgun\\PagePerformance\\Blade\\BladeRuntime::instance(); ',
-            sprintf('$__perfMemoKey = $__perfRt->memoKey(%s, %s, %s); ', $nameExport, $attrPhp, $slotFpExport),
-            'if ($__perfMemoKey !== null && $__perfRt->memoHas($__perfMemoKey)): ',
+            sprintf('$__perfMemoKey = $__perfRt->memoKey(%s, %s, %s%s); ', $nameExport, $attrPhp, $slotFpExport, $persistArg),
+            sprintf('if ($__perfMemoKey !== null && $__perfRt->memoHas($__perfMemoKey%s)): ', $persistArg),
             sprintf('$__perfRt->recordMemoHit(%s, %s); ', $nameExport, $pathExport),
-            'echo $__perfRt->memoGet($__perfMemoKey); ',
+            sprintf('echo $__perfRt->memoGet($__perfMemoKey%s); ', $persistArg),
             'else: ob_start(); ?>',
             $innerCall,
             '<?php $__perfMemoHtml = (string) ob_get_clean(); ',
-            'if ($__perfMemoKey !== null) { $__perfRt->memoPut($__perfMemoKey, $__perfMemoHtml); } ',
+            sprintf('if ($__perfMemoKey !== null) { $__perfRt->memoPut($__perfMemoKey, $__perfMemoHtml%s); } ', $persistArg),
             'echo $__perfMemoHtml; endif; ?>',
         ]);
     }
 
-    private function emitFunctionCall(ComponentTag $tag, string $path, string $strategyName, bool $isLeaf = false, bool $usesThis = true): string
+    private function emitFunctionCall(ComponentTag $tag, string $path, string $strategyName, bool $isLeaf = false, bool $usesThis = true, bool $isNestedSelf = false): string
     {
         $fn = BladeWrapper::functionName($path);
         $hash = substr($fn, strlen('perf_blade_'));
@@ -295,10 +321,25 @@ final class BladeCompiler
             return implode('', $parts);
         }
 
-        // Preserve outer variables when the same component is nested inside itself!
-        $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $slotsVar, $slotsStackVar, $slotsVar);
-        $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $dataVar, $dataStackVar, $dataVar);
-        $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $timerVar, $timerStackVar, $timerVar);
+        // Elide nested-variable stack save/restore unless the same component recurses inside its own slots.
+        $isRecursive = $isNestedSelf || str_contains($tag->defaultSlot, $fn);
+
+        if (! $isRecursive) {
+            foreach ($tag->namedSlots as $slotData) {
+                if (str_contains($slotData['body'], $fn)) {
+                    $isRecursive = true;
+
+                    break;
+                }
+            }
+        }
+
+        if ($isRecursive) {
+            $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $slotsVar, $slotsStackVar, $slotsVar);
+            $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $dataVar, $dataStackVar, $dataVar);
+            $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $timerVar, $timerStackVar, $timerVar);
+        }
+
         $parts[] = sprintf('%s = $__perfRt->beginCall(%s, %s, %s); ', $timerVar, $nameExport, $strategyExport, $pathExport);
         $parts[] = sprintf('%s = %s; %s = []; $__perfRt->pushData(%s); ?>', $dataVar, $attrPhp, $slotsVar, $dataVar);
 
@@ -342,9 +383,14 @@ final class BladeCompiler
             $nameExport,
             $strategyExport,
         );
-        $parts[] = sprintf('if (! empty(%s)) { %s = array_pop(%s); } else { unset(%s); } ', $timerStackVar, $timerVar, $timerStackVar, $timerVar);
-        $parts[] = sprintf('if (! empty(%s)) { %s = array_pop(%s); } else { unset(%s); } ', $slotsStackVar, $slotsVar, $slotsStackVar, $slotsVar);
-        $parts[] = sprintf('if (! empty(%s)) { %s = array_pop(%s); } else { unset(%s); } } ?>', $dataStackVar, $dataVar, $dataStackVar, $dataVar);
+
+        if ($isRecursive) {
+            $parts[] = sprintf('if (! empty(%s)) { %s = array_pop(%s); } else { unset(%s); } ', $timerStackVar, $timerVar, $timerStackVar, $timerVar);
+            $parts[] = sprintf('if (! empty(%s)) { %s = array_pop(%s); } else { unset(%s); } ', $slotsStackVar, $slotsVar, $slotsStackVar, $slotsVar);
+            $parts[] = sprintf('if (! empty(%s)) { %s = array_pop(%s); } else { unset(%s); } } ?>', $dataStackVar, $dataVar, $dataStackVar, $dataVar);
+        } else {
+            $parts[] = sprintf('unset(%s, %s, %s); } ?>', $timerVar, $slotsVar, $dataVar);
+        }
 
         return implode('', $parts);
     }
