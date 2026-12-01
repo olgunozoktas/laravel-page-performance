@@ -8,6 +8,7 @@ use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use SplFileInfo;
+use Throwable;
 
 /**
  * Precompiles all eligible anonymous Blade components into ONE single
@@ -62,11 +63,17 @@ final readonly class BladeBundleCompiler
                 continue;
             }
 
-            $wrapped = $wrapper->wrap(
-                source: $strategy['source'],
-                path: $path,
-                minifyWhitespace: $minify,
-            );
+            try {
+                $wrapped = $wrapper->wrap(
+                    source: $strategy['source'],
+                    path: $path,
+                    minifyWhitespace: $minify,
+                );
+            } catch (Throwable) {
+                $skipped++;
+
+                continue;
+            }
 
             [$fileImports, $bodyWithoutHeader] = self::splitImportsAndBody($wrapped);
 

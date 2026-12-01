@@ -54,6 +54,9 @@ BLADE);
 <span>{{ is_array(Str::wrap('x')) ? 'ok' : 'no' }}</span>
 BLADE);
 
+    // Component referencing an unregistered tag should be skipped safely without aborting the bundle.
+    File::put($this->compDir.'/broken-child.blade.php', '<x-does-not-exist-anywhere />');
+
     PagePerformance::optimize()->in($this->compDir);
 
     $this->artisan('perf:blade:warm', [
@@ -66,7 +69,8 @@ BLADE);
     expect(substr_count($bundleSource, 'use Illuminate\Support\Str;'))->toBe(1)
         ->and($bundleSource)->toContain(BladeWrapper::functionName($this->compDir.'/alpha.blade.php'))
         ->and($bundleSource)->toContain(BladeWrapper::functionName($this->compDir.'/beta.blade.php'))
-        ->and($bundleSource)->not->toContain(BladeWrapper::functionName($this->compDir.'/conflict.blade.php'));
+        ->and($bundleSource)->not->toContain(BladeWrapper::functionName($this->compDir.'/conflict.blade.php'))
+        ->and($bundleSource)->not->toContain(BladeWrapper::functionName($this->compDir.'/broken-child.blade.php'));
 
     /** @var BladeRuntime $runtime */
     $runtime = app(BladeRuntime::class);
