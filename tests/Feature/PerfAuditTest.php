@@ -30,6 +30,22 @@ it('detects Blade, Livewire, Alpine, and CWV defects in both PHP and Rust engine
 <div>{{ auth()->id() }}</div>
 BLADE);
 
+    File::put($this->fixtureDir.'/resources/views/components/db-fold.blade.php', <<<'BLADE'
+@blaze(fold: true)
+<div>{{ DB::table('users')->count() }}</div>
+BLADE);
+
+    File::put($this->fixtureDir.'/app/PlainController.php', <<<'PHP'
+<?php
+class PlainController
+{
+    public function index(): string
+    {
+        return '<input type="text" wire:model.live="ignored">';
+    }
+}
+PHP);
+
     File::put($this->fixtureDir.'/resources/views/page.blade.php', <<<'BLADE'
 <html>
 <head>
@@ -101,15 +117,24 @@ PHP);
         expect($phpRules)->toContain($rule);
     }
 
+    $phpFiles = array_map(static fn ($f): string => $f->file, $phpResult['findings']);
+    $phpMessages = implode("\n", array_map(static fn ($f): string => $f->message, $phpResult['findings']));
+    expect($phpFiles)->not->toContain('app/PlainController.php')
+        ->and($phpMessages)->toContain('database query must not run at view compile time');
+
     // Verify the compiled Rust binary matches the exact same rules when built.
     $bridge = RustAuditorBridge::fromConfig();
 
     if ($bridge->available()) {
         $rustResult = $bridge->scan($this->fixtureDir, engine: 'rust');
         $rustRules = array_values(array_unique(array_map(static fn ($f): string => $f->rule, $rustResult['findings'])));
+        $rustFiles = array_map(static fn ($f): string => $f->file, $rustResult['findings']);
+        $rustMessages = implode("\n", array_map(static fn ($f): string => $f->message, $rustResult['findings']));
 
         expect($rustResult['engine'])->toBe('rust')
-            ->and($rustResult['files'])->toBe($phpResult['files']);
+            ->and($rustResult['files'])->toBe($phpResult['files'])
+            ->and($rustFiles)->not->toContain('app/PlainController.php')
+            ->and($rustMessages)->toContain('database query must not run at view compile time');
 
         foreach ($expectedRules as $rule) {
             expect($rustRules)->toContain($rule);

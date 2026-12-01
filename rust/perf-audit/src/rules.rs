@@ -45,7 +45,7 @@ const UNSAFE_FOLD_CHECKS: &[(&str, &str)] = &[
     ("random_bytes(", "random or unique id call would freeze one value forever"),
     ("route(", "URL helper depends on runtime host/scheme or current request"),
     ("url(", "URL helper depends on runtime host/scheme or current request"),
-    ("DB::", "database query must not run at template compile time"),
+    ("DB::", "database query must not run at view compile time"),
     ("$component", "$component is not available in compiled anonymous components"),
 ];
 
