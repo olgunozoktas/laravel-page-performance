@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- **Fix stale `BladeRuntime` singleton across Laravel container refreshes (`src/Blade/BladeRuntime.php`, `src/PagePerformanceServiceProvider.php`):** validates `BladeRuntime::instance()` against the active `Container::getInstance()` and clears any stale instance on service provider registration so multi-test Pest/PHPUnit suites and Octane container rebuilds never invoke a flushed container's `BladeCompiler`.
+
 ## 0.4.0
 
 - **Lean zero-buffer Blade wrapper & leaf fast-path (`src/Blade/`):** strips leading comment-only PHP tags and whitespace at compile time so static-starting components omit runtime `ob_start()`/`ob_get_clean()`/`ltrim()` buffering; omits unused `$attributes`, `$slot`, and `$__env` allocations; emits compact single-statement `@props` resolution; skips `pushData()`/`popData()`/`try-finally` on self-closing leaf components.

@@ -31,6 +31,8 @@ final class PagePerformanceServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        BladeRuntime::clearInstance();
+
         $this->mergeConfigFrom(__DIR__.'/../config/page-performance.php', 'page-performance');
 
         $this->app->singleton(BladeConfig::class);
