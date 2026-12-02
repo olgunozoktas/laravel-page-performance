@@ -10,17 +10,14 @@ use Illuminate\Support\EncodedHtmlString;
 use PhpToken;
 
 /**
- * Token-verified compiled-echo and zero-Bag `$attributes` rewriter for compiled
+ * Token-verified compiled-echo and echo-only `$slot` rewriter for compiled
  * anonymous Blade components.
  *
  * - Rewrites standard `echo e(...)` calls to a fast scalar escaper that skips
  *   Laravel 13's per-echo `new EncodedHtmlString` + closure allocation while
  *   honoring custom `EncodedHtmlString::encodeUsing()` callbacks and `Htmlable`.
- * - Rewrites `echo e($slot);` to direct `echo $slot->toHtml();` when `$slot` is
- *   guaranteed to be a `ComponentSlot` and never reassigned in the body.
- * - Eliminates both `BladeAttributeBag` allocations when every `$attributes`
- *   reference in the body is either `echo e($attributes);` or
- *   `echo e($attributes->merge(['class' => 'literal']));`.
+ * - Detects echo-only `$slot` components (`isSlotEchoOnly()`) so callers can
+ *   pass raw HTML strings with zero `BladeSlot` or `['slot' => ...]` allocations.
  */
 final readonly class BladeEscaper
 {
@@ -58,11 +55,51 @@ final readonly class BladeEscaper
     }
 
     /**
-     * Rewrite `echo e(...)` tokens in a compiled Blade body to use the fast
-     * escaper (and direct `$slot->toHtml()` when `$canDirectSlotHtml` is true).
+     * Return true iff EVERY `$slot` token in `$compiledBody` is an exact
+     * `echo e($slot);` (when `$standardEcho` is true) or `echo $slot;` statement,
+     * with no property/method access, assignment, `isset()`, or other reads.
      */
-    public static function rewriteCompiledBody(string $compiledBody, bool $canDirectSlotHtml, bool $standardEcho): string
+    public static function isSlotEchoOnly(string $compiledBody, bool $standardEcho): bool
     {
+        if (! str_contains($compiledBody, '$slot')) {
+            return false;
+        }
+
+        $tokens = array_values(PhpToken::tokenize($compiledBody));
+        $count = count($tokens);
+        $seenSlot = false;
+
+        for ($i = 0; $i < $count; $i++) {
+            $token = $tokens[$i];
+
+            if ($token->is(T_VARIABLE) && $token->text === '$slot') {
+                return false;
+            }
+
+            if ($token->is(T_ECHO)) {
+                $endIdx = self::matchEchoSlot($tokens, $i, $standardEcho);
+
+                if ($endIdx !== null) {
+                    $seenSlot = true;
+                    $i = $endIdx;
+                }
+            }
+        }
+
+        return $seenSlot;
+    }
+
+    /**
+     * Rewrite `echo e(...)` tokens in a compiled Blade body to use the fast
+     * escaper (and direct `echo $slot;` or `echo $slot->toHtml();` for unmodified
+     * `{{ $slot }}` echoes).
+     */
+    public static function rewriteCompiledBody(
+        string $compiledBody,
+        bool $canDirectSlotHtml,
+        bool $standardEcho,
+        bool $slotIsRawString = false,
+    ): string {
         if (! $standardEcho || ! str_contains($compiledBody, 'e(')) {
             return $compiledBody;
         }
@@ -86,8 +123,7 @@ final readonly class BladeEscaper
                     && $tokens[$fnIdx]->text === 'e'
                     && $tokens[$openIdx]->text === '('
                 ) {
-                    // Check exact `echo e($slot);` pattern for direct `$slot->toHtml()`.
-                    if ($canDirectSlotHtml) {
+                    if ($slotIsRawString || $canDirectSlotHtml) {
                         $argIdx = self::nextSig($tokens, $openIdx + 1);
                         $closeIdx = $argIdx !== null ? self::nextSig($tokens, $argIdx + 1) : null;
                         $semiIdx = $closeIdx !== null ? self::nextSig($tokens, $closeIdx + 1) : null;
@@ -101,7 +137,7 @@ final readonly class BladeEscaper
                             && $tokens[$closeIdx]->text === ')'
                             && $tokens[$semiIdx]->text === ';'
                         ) {
-                            $out .= 'echo $slot->toHtml();';
+                            $out .= $slotIsRawString ? 'echo $slot;' : 'echo $slot->toHtml();';
                             $i = $semiIdx;
 
                             continue;
@@ -126,151 +162,56 @@ final readonly class BladeEscaper
         return $out;
     }
 
-    /**
-     * If EVERY `$attributes` reference in `$compiledBody` is either
-     * `echo e($attributes);` or `echo e($attributes->merge(['class' => 'literal']));`,
-     * return a rewritten body that renders directly from `$__attributes` with zero
-     * `BladeAttributeBag` allocations; otherwise return null.
-     */
     public static function tryEliminateAttributeBag(string $compiledBody): ?string
     {
-        if (! str_contains($compiledBody, '$attributes')) {
-            return null;
-        }
-
-        $tokens = array_values(PhpToken::tokenize($compiledBody));
-        $count = count($tokens);
-        $out = '';
-        $replacedAny = false;
-
-        for ($i = 0; $i < $count; $i++) {
-            $token = $tokens[$i];
-
-            // Any bare `$attributes` occurrence that was NOT consumed by a matched `echo e(...)` aborts.
-            if ($token->is(T_VARIABLE) && $token->text === '$attributes') {
-                return null;
-            }
-
-            if ($token->is(T_ECHO)) {
-                $match = self::matchEchoAttributes($tokens, $i);
-
-                if ($match !== null) {
-                    $out .= $match['php'];
-                    $i = $match['endIndex'];
-                    $replacedAny = true;
-
-                    continue;
-                }
-            }
-
-            $out .= $token->text;
-        }
-
-        return $replacedAny ? $out : null;
+        return BladeAttributeRenderer::tryEliminateAttributeBag($compiledBody);
     }
 
     /**
-     * Match `echo e($attributes);` or `echo e($attributes->merge(['class' => 'literal']));`.
+     * Match `echo e($slot);` (when `$standardEcho`) or `echo $slot;`.
      *
      * @param  list<PhpToken>  $tokens
-     * @return array{php: string, endIndex: int}|null
      */
-    private static function matchEchoAttributes(array $tokens, int $echoIdx): ?array
+    private static function matchEchoSlot(array $tokens, int $echoIdx, bool $standardEcho): ?int
     {
-        $fnIdx = self::nextSig($tokens, $echoIdx + 1);
+        $first = self::nextSig($tokens, $echoIdx + 1);
 
-        if ($fnIdx === null || ! $tokens[$fnIdx]->is(T_STRING) || $tokens[$fnIdx]->text !== 'e') {
+        if ($first === null) {
             return null;
         }
 
-        $openIdx = self::nextSig($tokens, $fnIdx + 1);
-        $varIdx = $openIdx !== null ? self::nextSig($tokens, $openIdx + 1) : null;
+        // `echo $slot;` (from `{!! $slot !!}`)
+        if ($tokens[$first]->is(T_VARIABLE) && $tokens[$first]->text === '$slot') {
+            $semi = self::nextSig($tokens, $first + 1);
+
+            return ($semi !== null && $tokens[$semi]->text === ';') ? $semi : null;
+        }
+
+        // `echo e($slot);` (from `{{ $slot }}`)
+        if (! $standardEcho || ! $tokens[$first]->is(T_STRING) || $tokens[$first]->text !== 'e') {
+            return null;
+        }
+
+        $open = self::nextSig($tokens, $first + 1);
+        $arg = $open !== null ? self::nextSig($tokens, $open + 1) : null;
+        $close = $arg !== null ? self::nextSig($tokens, $arg + 1) : null;
+        $semi = $close !== null ? self::nextSig($tokens, $close + 1) : null;
 
         if (
-            $openIdx === null
-            || $varIdx === null
-            || $tokens[$openIdx]->text !== '('
-            || ! $tokens[$varIdx]->is(T_VARIABLE)
-            || $tokens[$varIdx]->text !== '$attributes'
+            $open !== null
+            && $arg !== null
+            && $close !== null
+            && $semi !== null
+            && $tokens[$open]->text === '('
+            && $tokens[$arg]->is(T_VARIABLE)
+            && $tokens[$arg]->text === '$slot'
+            && $tokens[$close]->text === ')'
+            && $tokens[$semi]->text === ';'
         ) {
-            return null;
+            return $semi;
         }
 
-        $afterVar = self::nextSig($tokens, $varIdx + 1);
-
-        if ($afterVar === null) {
-            return null;
-        }
-
-        // Case 1: `echo e($attributes);`
-        if ($tokens[$afterVar]->text === ')') {
-            $semiIdx = self::nextSig($tokens, $afterVar + 1);
-
-            if ($semiIdx !== null && $tokens[$semiIdx]->text === ';') {
-                return [
-                    'php' => 'echo \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag::renderRaw($__attributes);',
-                    'endIndex' => $semiIdx,
-                ];
-            }
-
-            return null;
-        }
-
-        // Case 2: `echo e($attributes->merge(['class' => 'literal']));`
-        if (! $tokens[$afterVar]->is(T_OBJECT_OPERATOR)) {
-            return null;
-        }
-
-        $methodIdx = self::nextSig($tokens, $afterVar + 1);
-        $mOpenIdx = $methodIdx !== null ? self::nextSig($tokens, $methodIdx + 1) : null;
-        $arrOpenIdx = $mOpenIdx !== null ? self::nextSig($tokens, $mOpenIdx + 1) : null;
-        $keyIdx = $arrOpenIdx !== null ? self::nextSig($tokens, $arrOpenIdx + 1) : null;
-        $arrowIdx = $keyIdx !== null ? self::nextSig($tokens, $keyIdx + 1) : null;
-        $valIdx = $arrowIdx !== null ? self::nextSig($tokens, $arrowIdx + 1) : null;
-
-        if (
-            $methodIdx === null
-            || $mOpenIdx === null
-            || $arrOpenIdx === null
-            || $keyIdx === null
-            || $arrowIdx === null
-            || $valIdx === null
-            || ! $tokens[$methodIdx]->is(T_STRING)
-            || $tokens[$methodIdx]->text !== 'merge'
-            || $tokens[$mOpenIdx]->text !== '('
-            || $tokens[$arrOpenIdx]->text !== '['
-            || ! $tokens[$keyIdx]->is(T_CONSTANT_ENCAPSED_STRING)
-            || ($tokens[$keyIdx]->text !== "'class'" && $tokens[$keyIdx]->text !== '"class"')
-            || ! $tokens[$arrowIdx]->is(T_DOUBLE_ARROW)
-            || ! $tokens[$valIdx]->is(T_CONSTANT_ENCAPSED_STRING)
-        ) {
-            return null;
-        }
-
-        $afterVal = self::nextSig($tokens, $valIdx + 1);
-
-        // Allow optional trailing comma inside `['class' => '...',]`.
-        if ($afterVal !== null && $tokens[$afterVal]->text === ',') {
-            $afterVal = self::nextSig($tokens, $afterVal + 1);
-        }
-
-        $mCloseIdx = $afterVal !== null && $tokens[$afterVal]->text === ']' ? self::nextSig($tokens, $afterVal + 1) : null;
-        $eCloseIdx = $mCloseIdx !== null && $tokens[$mCloseIdx]->text === ')' ? self::nextSig($tokens, $mCloseIdx + 1) : null;
-        $semiIdx = $eCloseIdx !== null && $tokens[$eCloseIdx]->text === ')' ? self::nextSig($tokens, $eCloseIdx + 1) : null;
-
-        if ($semiIdx === null || $tokens[$semiIdx]->text !== ';') {
-            return null;
-        }
-
-        $literalClass = $tokens[$valIdx]->text;
-
-        return [
-            'php' => sprintf(
-                'echo \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag::renderWithClass($__attributes, %s);',
-                $literalClass,
-            ),
-            'endIndex' => $semiIdx,
-        ];
+        return null;
     }
 
     /**

@@ -94,7 +94,11 @@ final readonly class BladeCallEmitter
 
         // Fast inline path: self-closing OR paired where every slot is static or a single `{{ expr }}` echo.
         if (! $needsAwareStack && ($tag->selfClosing || self::allSlotsInlineable($tag, $standardEcho))) {
-            $slotsExpr = $tag->selfClosing ? '[]' : self::compileInlineSlotsArray($tag, $standardEcho);
+            $slotsExpr = $tag->selfClosing
+                ? '[]'
+                : ($tag->namedSlots === []
+                    ? (trim($tag->defaultSlot) === '' ? "''" : (self::inlineSlotContentExpr($tag->defaultSlot, $standardEcho) ?? "''"))
+                    : self::compileInlineSlotsArray($tag, $standardEcho));
 
             return $preamble.sprintf(
                 'if (! $__perfRt->observing) { %s($__perfRt, [], %s, %s, %s%s); } else { $__perfRt->callObserved(%s, %s, %s, %s, %s, %s, %s%s); } ?>',
@@ -155,11 +159,15 @@ final readonly class BladeCallEmitter
             $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $timerVar, $timerStackVar, $timerVar);
         }
 
+        $rawStringSlot = ! $needsAwareStack && $tag->namedSlots === [];
+
         if ($needsAwareStack) {
             $parts[] = sprintf('%s = $__perfRt->observing ? $__perfRt->beginCall(%s, %s, %s) : 0; ', $timerVar, $nameExport, $strategyExport, $pathExport);
             $parts[] = sprintf('%s = %s; %s = []; $__perfRt->pushData(%s); ?>', $dataVar, $attrPhp, $slotsVar, $dataVar);
-        } else {
+        } elseif (! $rawStringSlot) {
             $parts[] = sprintf('%s = []; ?>', $slotsVar);
+        } else {
+            $parts[] = '?>';
         }
 
         foreach ($tag->namedSlots as $slotName => $slotData) {
@@ -181,7 +189,16 @@ final readonly class BladeCallEmitter
         if (! isset($tag->namedSlots['slot'])) {
             $inlineDefault = self::inlineSlotContentExpr($tag->defaultSlot, $standardEcho);
 
-            if ($inlineDefault !== null) {
+            if ($rawStringSlot) {
+                if ($inlineDefault !== null) {
+                    $parts[] = sprintf('<?php %s = %s; ', $slotsVar, $inlineDefault);
+                } else {
+                    $parts[] = '<?php ob_start(); ?>'.$tag->defaultSlot.sprintf(
+                        '<?php %s = trim((string) ob_get_clean()); ',
+                        $slotsVar,
+                    );
+                }
+            } elseif ($inlineDefault !== null) {
                 $parts[] = sprintf('<?php %s[\'slot\'] = new \\Olgun\\PagePerformance\\Blade\\BladeSlot(%s); ', $slotsVar, $inlineDefault);
             } else {
                 $parts[] = '<?php ob_start(); ?>'.$tag->defaultSlot.sprintf(

@@ -129,13 +129,14 @@ BLADE);
     $complexPhp = $wrapper->wrap((string) File::get($complexPath), $complexPath);
     $reassignPhp = $wrapper->wrap((string) File::get($reassignedSlotPath), $reassignedSlotPath);
 
-    expect($cardPhp)->toContain('BladeAttributeBag::renderWithClass($__attributes, \'card rounded-lg\')')
+    expect($cardPhp)->toContain('BladeAttributeRenderer::renderWithClass($__attributes, \'card rounded-lg\')')
         ->and($cardPhp)->not->toContain('new \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag(')
-        ->and($cardPhp)->toContain('echo $slot->toHtml();')
-        ->and($rawPhp)->toContain('BladeAttributeBag::renderRaw($__attributes)')
+        ->and($cardPhp)->toContain('echo $slot;')
+        ->and($rawPhp)->toContain('BladeAttributeRenderer::renderRaw($__attributes)')
         ->and($rawPhp)->not->toContain('new \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag(')
         ->and($complexPhp)->toContain('new \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag($__attributes)')
-        ->and($reassignPhp)->not->toContain('$slot->toHtml()');
+        ->and($reassignPhp)->not->toContain('$slot->toHtml()')
+        ->and($reassignPhp)->not->toContain('echo $slot;');
 
     // Byte-for-byte HTML parity vs stock Laravel Blade including key order, boolean/wire attrs, and reassigned $slot escaping.
     PagePerformance::optimize()->in($this->compDir);

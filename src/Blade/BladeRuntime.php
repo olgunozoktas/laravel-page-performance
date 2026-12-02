@@ -177,9 +177,9 @@ final class BladeRuntime
      * Invoke a compiled component function wrapped in profiler/tracer timing.
      * Only entered when {@see $observing} is true; production calls invoke `$fn` directly.
      *
-     * @param  callable(self, array<string, mixed>, array<string, mixed>, array<string, mixed>, ?object, array<string, bool>): void  $fn
+     * @param  callable(self, array<string, mixed>, array<string, mixed>, array<string, mixed>|string, ?object, array<string, bool>): void  $fn
      * @param  array<string, mixed>  $attributes
-     * @param  array<string, mixed>  $slots
+     * @param  array<string, mixed>|string  $slots
      * @param  array<string, bool>  $boundKeys
      */
     public function callObserved(
@@ -188,7 +188,7 @@ final class BladeRuntime
         string $strategy,
         string $file,
         array $attributes,
-        array $slots,
+        array|string $slots,
         ?object $thisObj = null,
         array $boundKeys = [],
     ): void {

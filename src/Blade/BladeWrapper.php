@@ -69,11 +69,21 @@ final class BladeWrapper
 
         $haystack = $source."\n".$compiledBody;
         $globalsPhp = $this->compileSafeGlobals($source, $compiledBody);
-        $needsEnv = str_contains($compiledBody, '$__env') || str_contains($globalsPhp, '$__env');
         $needsAttributes = str_contains($haystack, '$attributes');
         $needsLaravelSlots = str_contains($haystack, '$__laravel_slots');
         $needsSlot = $needsLaravelSlots || str_contains($haystack, '$slot');
         $needsPropKeys = str_contains($globalsPhp, '$__propKeys');
+
+        $useDirectProps = DirectPropsCompiler::canUse(
+            parsed: $parsed,
+            source: $source,
+            compiledBody: $compiledBody,
+            folding: $folding,
+            usesThis: $usesThis,
+            needsPropKeys: $needsPropKeys,
+            needsLaravelSlots: $needsLaravelSlots,
+        );
+        $needsEnv = ! $useDirectProps || str_contains($compiledBody, '$__env') || str_contains($globalsPhp, '$__env');
 
         $out = "<?php\n";
 
@@ -87,7 +97,7 @@ final class BladeWrapper
 
         $out .= sprintf("if (! function_exists('%s')) {\n", $functionName);
         $out .= sprintf(
-            "function %s(\\Olgun\\PagePerformance\\Blade\\BladeRuntime \$__perfBlade, array \$__data = [], array \$__attributes = [], array \$__slots = [], ?object \$__this = null, array \$__boundKeys = []): void {\n",
+            "function %s(\\Olgun\\PagePerformance\\Blade\\BladeRuntime \$__perfBlade, array \$__data = [], array \$__attributes = [], array|string \$__slots = [], ?object \$__this = null, array \$__boundKeys = []): void {\n",
             $functionName,
         );
 
@@ -99,16 +109,8 @@ final class BladeWrapper
             $out .= "\$__env = \$__perfBlade->env();\n";
         }
 
-        $useDirectProps = DirectPropsCompiler::canUse(
-            parsed: $parsed,
-            source: $source,
-            compiledBody: $compiledBody,
-            folding: $folding,
-            usesThis: $usesThis,
-            needsPropKeys: $needsPropKeys,
-            needsLaravelSlots: $needsLaravelSlots,
-        );
         $standardEcho = $this->blade->compileString('{{ $__x }}') === '<?php echo e($__x); ?>';
+        $slotIsRawString = false;
 
         if ($useDirectProps) {
             $baglessBody = ($needsAttributes && $standardEcho)
@@ -119,11 +121,16 @@ final class BladeWrapper
                 $compiledBody = $baglessBody;
             }
 
+            $slotIsRawString = $needsSlot
+                && ! isset($parsed->props['slot'])
+                && ! isset($parsed->aware['slot'])
+                && BladeEscaper::isSlotEchoOnly($compiledBody, $standardEcho);
+
             if ($needsAttributes) {
                 $out .= $this->compileBoundSanitizationPhp($parsed->props);
             }
             $out .= "if (isset(\$__attributes['attributes'])) { \$__attributes = \$__perfBlade->mergeAttributes(\$__attributes); }\n";
-            $out .= DirectPropsCompiler::emit($parsed, $needsAttributes, $needsSlot);
+            $out .= DirectPropsCompiler::emit($parsed, $needsAttributes, $needsSlot, $slotIsRawString);
 
             if ($needsAttributes && $baglessBody === null) {
                 $out .= "\$attributes = new \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag(\$__attributes);\n";
@@ -131,6 +138,10 @@ final class BladeWrapper
 
             $out .= $globalsPhp;
         } else {
+            $out .= "if (is_string(\$__slots)) { \$__slots = ['slot' => new \\Olgun\\PagePerformance\\Blade\\BladeSlot(\$__slots)]; }\n";
+            $out .= "\$__perfShared = \$__env->getShared();\n";
+            $out .= "unset(\$__perfShared['__env'], \$__perfShared['app'], \$__perfShared['errors'], \$__perfShared['__perfBlade'], \$__perfShared['__data'], \$__perfShared['__attributes'], \$__perfShared['__slots'], \$__perfShared['__this'], \$__perfShared['__boundKeys'], \$__perfShared['__propKeys'], \$__perfShared['attributes'], \$__perfShared['slot'], \$__perfShared['__laravel_slots']);\n";
+
             if ($parsed->props !== []) {
                 if ($needsAttributes) {
                     $out .= $this->compileBoundSanitizationPhp($parsed->props);
@@ -166,17 +177,19 @@ final class BladeWrapper
             }
 
             $out .= $globalsPhp;
+            $out .= "if (\$__perfShared !== []) { extract(\$__perfShared, EXTR_SKIP); }\n";
             $out .= $needsPropKeys
-                ? "unset(\$__data, \$__attributes, \$__slots, \$__boundKeys, \$__propKeys);\n"
-                : "unset(\$__data, \$__attributes, \$__slots, \$__boundKeys);\n";
+                ? "unset(\$__perfShared, \$__data, \$__attributes, \$__slots, \$__boundKeys, \$__propKeys);\n"
+                : "unset(\$__perfShared, \$__data, \$__attributes, \$__slots, \$__boundKeys);\n";
         }
 
         $canDirectSlotHtml = $useDirectProps
             && $needsSlot
+            && ! $slotIsRawString
             && ! isset($parsed->props['slot'])
             && ! isset($parsed->aware['slot'])
             && preg_match('/\$slot\s*=/', $compiledBody) !== 1;
-        $compiledBody = BladeEscaper::rewriteCompiledBody($compiledBody, $canDirectSlotHtml, $standardEcho);
+        $compiledBody = BladeEscaper::rewriteCompiledBody($compiledBody, $canDirectSlotHtml, $standardEcho, $slotIsRawString);
 
         if ($folding) {
             $trimmedBody = self::stripLeadingNoopPhpAndWhitespace($compiledBody);
@@ -210,12 +223,12 @@ final class BladeWrapper
 
             if ($kebab === $name) {
                 $lines[] = $meta['hasDefault']
-                    ? sprintf('$__data[%1$s] = ($__data[%1$s] ?? ($__attributes[%1$s] ?? null)) ?? %2$s; unset($__attributes[%1$s]);', $varKey, $meta['defaultPhp'])
+                    ? sprintf('$__data[%1$s] = ($__data[%1$s] ?? ($__attributes[%1$s] ?? ($__perfShared[%1$s] ?? null))) ?? %2$s; unset($__attributes[%1$s]);', $varKey, $meta['defaultPhp'])
                     : sprintf('if (! array_key_exists(%1$s, $__data) && array_key_exists(%1$s, $__attributes)) { $__data[%1$s] = $__attributes[%1$s]; } unset($__attributes[%1$s]);', $varKey);
             } else {
                 $kebabKey = var_export($kebab, true);
                 $lines[] = $meta['hasDefault']
-                    ? sprintf('$__data[%1$s] = ($__data[%1$s] ?? ($__attributes[%1$s] ?? ($__attributes[%2$s] ?? null))) ?? %3$s; unset($__attributes[%1$s], $__attributes[%2$s]);', $varKey, $kebabKey, $meta['defaultPhp'])
+                    ? sprintf('$__data[%1$s] = ($__data[%1$s] ?? ($__attributes[%1$s] ?? ($__attributes[%2$s] ?? ($__perfShared[%1$s] ?? null)))) ?? %3$s; unset($__attributes[%1$s], $__attributes[%2$s]);', $varKey, $kebabKey, $meta['defaultPhp'])
                     : sprintf('if (! array_key_exists(%1$s, $__data)) { if (array_key_exists(%1$s, $__attributes)) { $__data[%1$s] = $__attributes[%1$s]; } elseif (array_key_exists(%2$s, $__attributes)) { $__data[%1$s] = $__attributes[%2$s]; } } unset($__attributes[%1$s], $__attributes[%2$s]);', $varKey, $kebabKey);
             }
         }
