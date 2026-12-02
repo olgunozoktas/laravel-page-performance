@@ -76,6 +76,7 @@ final class BladeCompiler
 
         $result = $template;
         $foldedHeader = '';
+        $preambleHeader = '';
 
         if (str_contains($result, '<x-')) {
             $revision = $this->config->revision();
@@ -99,12 +100,33 @@ final class BladeCompiler
             }
 
             $isTopLevel = ! $this->runtime->isFolding();
+            $canHoist = $isTopLevel
+                && ! str_contains($result, 'declare(')
+                && preg_match('/<\?php\s+namespace\b/i', $result) !== 1;
+            $standardEcho = $this->blade->compileString('{{ $__x }}') === '<?php echo e($__x); ?>';
+            /** @var array<string, string> $hoistedFns */
+            $hoistedFns = [];
 
             if ($isTopLevel) {
                 $this->manifest?->resetRecorded();
             }
 
-            $result = $this->transform($result, $this->resolver, $this->folder, 0);
+            $this->resolver->beginCompilePass();
+
+            try {
+                $result = $this->transform($result, $this->resolver, $this->folder, 0, [], $canHoist, $standardEcho, $hoistedFns);
+            } finally {
+                $this->resolver->endCompilePass();
+            }
+
+            if ($canHoist && $hoistedFns !== []) {
+                $usedFns = array_filter(
+                    $hoistedFns,
+                    static fn (string $path, string $fn): bool => str_contains($result, $fn),
+                    ARRAY_FILTER_USE_BOTH,
+                );
+                $preambleHeader = BladeCallEmitter::compilePreamble($usedFns);
+            }
 
             if ($isTopLevel && $this->manifest !== null) {
                 $foldedHeader = FoldManifest::compileHeader($this->manifest->flushRecorded());
@@ -115,14 +137,23 @@ final class BladeCompiler
             $result = BladeWhitespaceCompactor::compact($result);
         }
 
-        return $foldedHeader.$result;
+        return $foldedHeader.$preambleHeader.$result;
     }
 
     /**
      * @param  array<string, true>  $activeFns
+     * @param  array<string, string>  $hoistedFns
      */
-    private function transform(string $template, ComponentResolver $resolver, BladeFolder $folder, int $depth, array $activeFns = []): string
-    {
+    private function transform(
+        string $template,
+        ComponentResolver $resolver,
+        BladeFolder $folder,
+        int $depth,
+        array $activeFns,
+        bool $canHoist,
+        bool $standardEcho,
+        array &$hoistedFns,
+    ): string {
         if ($depth > 16 || ! str_contains($template, '<x-')) {
             return $template;
         }
@@ -139,7 +170,7 @@ final class BladeCompiler
         foreach ($tags as $tag) {
             $out .= substr($template, $cursor, $tag->startOffset - $cursor);
 
-            $replacement = $this->compileTag($tag, $resolver, $folder, $depth, $activeFns);
+            $replacement = $this->compileTag($tag, $resolver, $folder, $depth, $activeFns, $canHoist, $standardEcho, $hoistedFns);
 
             if ($replacement === null) {
                 $original = substr($template, $tag->startOffset, $tag->endOffset - $tag->startOffset);
@@ -158,9 +189,18 @@ final class BladeCompiler
 
     /**
      * @param  array<string, true>  $activeFns
+     * @param  array<string, string>  $hoistedFns
      */
-    private function compileTag(ComponentTag $tag, ComponentResolver $resolver, BladeFolder $folder, int $depth, array $activeFns = []): ?string
-    {
+    private function compileTag(
+        ComponentTag $tag,
+        ComponentResolver $resolver,
+        BladeFolder $folder,
+        int $depth,
+        array $activeFns,
+        bool $canHoist,
+        bool $standardEcho,
+        array &$hoistedFns,
+    ): ?string {
         if ($tag->hasRawPhpAttributes || $tag->hasConditionalSlots) {
             return null;
         }
@@ -183,10 +223,12 @@ final class BladeCompiler
         $childActiveFns[$fn] = true;
 
         // Detect `@aware` descendants BEFORE nested slots are compiled to PHP calls.
-        $hasAwareDescendants = $strategy['fold'] && ! $tag->selfClosing && $resolver->hasAwareDescendant($tag);
+        $hasAwareDescendants = ! $tag->selfClosing
+            && ($strategy['fold'] || $strategy['isLeaf'])
+            && $resolver->hasAwareDescendant($tag);
 
         // Recursively optimize any nested `<x-...>` inside slots before folding/compiling.
-        $compiledTag = $this->compileNestedSlots($tag, $resolver, $folder, $depth + 1, $childActiveFns);
+        $compiledTag = $this->compileNestedSlots($tag, $resolver, $folder, $depth + 1, $childActiveFns, $canHoist, $standardEcho, $hoistedFns);
 
         // Strategy 1: Compile-time folding (explicit `fold: true` OR auto-promoted
         // 100%-static call of a pure `memo: true` component — 0 ms runtime, 0 memo RAM!).
@@ -213,32 +255,74 @@ final class BladeCompiler
             }
         }
 
+        $needsAwareStack = ! $strategy['isLeaf']
+            || $hasAwareDescendants
+            || (! $tag->selfClosing && self::slotsMayContainDynamicInclude($compiledTag));
+
+        if ($canHoist) {
+            $hoistedFns[$fn] = $path;
+        }
+
         // Strategy 2: Bounded request (or opt-in worker-persistent) memoization.
         if ($strategy['memo'] && ($compiledTag->selfClosing || $compiledTag->hasStaticSlotsOnly())) {
             $persistent = $this->config->shouldUsePersistentMemo() && $strategy['isPure'];
 
-            return $this->emitMemoizedCall($compiledTag, $path, $fn, $strategy['isLeaf'], $strategy['usesThis'], $persistent, $isNestedSelf);
+            return BladeCallEmitter::emitMemoized($compiledTag, $path, $fn, $needsAwareStack, $strategy['usesThis'], $persistent, $isNestedSelf, $canHoist, $standardEcho);
         }
 
         // Strategy 3: Direct compiled PHP function invocation.
-        return $this->emitFunctionCall($compiledTag, $path, 'compiled', $strategy['isLeaf'], $strategy['usesThis'], $isNestedSelf, $fn);
+        return BladeCallEmitter::emitFunctionCall($compiledTag, $path, 'compiled', $needsAwareStack, $strategy['usesThis'], $isNestedSelf, $fn, null, null, $canHoist, $standardEcho);
+    }
+
+    private static function slotsMayContainDynamicInclude(ComponentTag $tag): bool
+    {
+        if (self::containsDynamicInclude($tag->defaultSlot)) {
+            return true;
+        }
+
+        foreach ($tag->namedSlots as $slotData) {
+            if (self::containsDynamicInclude($slotData['body'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function containsDynamicInclude(string $body): bool
+    {
+        return str_contains($body, '@include')
+            || str_contains($body, 'view(')
+            || str_contains($body, '<livewire:')
+            || str_contains($body, '@livewire')
+            || str_contains($body, '<x-')
+            || preg_match('/<[a-zA-Z][\w-]*:/', $body) === 1;
     }
 
     /**
      * @param  array<string, true>  $activeFns
+     * @param  array<string, string>  $hoistedFns
      */
-    private function compileNestedSlots(ComponentTag $tag, ComponentResolver $resolver, BladeFolder $folder, int $depth, array $activeFns): ComponentTag
-    {
+    private function compileNestedSlots(
+        ComponentTag $tag,
+        ComponentResolver $resolver,
+        BladeFolder $folder,
+        int $depth,
+        array $activeFns,
+        bool $canHoist,
+        bool $standardEcho,
+        array &$hoistedFns,
+    ): ComponentTag {
         if ($tag->selfClosing) {
             return $tag;
         }
 
-        $defaultSlot = $this->transform($tag->defaultSlot, $resolver, $folder, $depth, $activeFns);
+        $defaultSlot = $this->transform($tag->defaultSlot, $resolver, $folder, $depth, $activeFns, $canHoist, $standardEcho, $hoistedFns);
         $namedSlots = [];
 
         foreach ($tag->namedSlots as $slotName => $slotData) {
             $namedSlots[$slotName] = [
-                'body' => $this->transform($slotData['body'], $resolver, $folder, $depth, $activeFns),
+                'body' => $this->transform($slotData['body'], $resolver, $folder, $depth, $activeFns, $canHoist, $standardEcho, $hoistedFns),
                 'attributes' => $slotData['attributes'],
             ];
         }
@@ -254,133 +338,5 @@ final class BladeCompiler
             hasRawPhpAttributes: $tag->hasRawPhpAttributes,
             hasConditionalSlots: $tag->hasConditionalSlots,
         );
-    }
-
-    private function emitMemoizedCall(ComponentTag $tag, string $path, string $fn, bool $isLeaf = false, bool $usesThis = true, bool $persistent = false, bool $isNestedSelf = false): string
-    {
-        $attrPhp = AttributePhpEmitter::compile($tag->attributes);
-        $boundKeysPhp = AttributePhpEmitter::boundKeysPhp($tag->attributes);
-        $slotFingerprint = ($tag->selfClosing ? '' : hash('xxh128', $tag->defaultSlot.'|'.serialize($tag->namedSlots)))
-            .($boundKeysPhp !== '[]' ? '|b:'.hash('xxh128', $boundKeysPhp) : '');
-
-        $innerCall = $this->emitFunctionCall($tag, $path, 'memoized', $isLeaf, $usesThis, $isNestedSelf, $fn, '$__perfMemoAttrs', $boundKeysPhp);
-        $nameExport = var_export($tag->name, true);
-        $pathExport = var_export($path, true);
-        $slotFpExport = var_export($slotFingerprint, true);
-        $persistArg = $persistent ? ', true' : '';
-
-        return implode('', [
-            '<?php $__perfRt = \\Olgun\\PagePerformance\\Blade\\BladeRuntime::instance(); ',
-            sprintf('$__perfMemoAttrs = %s; ', $attrPhp),
-            sprintf('$__perfMemoKey = $__perfRt->memoKey(%s, $__perfMemoAttrs, %s%s); ', $nameExport, $slotFpExport, $persistArg),
-            sprintf('$__perfMemoHit = $__perfMemoKey !== null ? $__perfRt->memoFetch($__perfMemoKey, %s, %s%s) : null; ', $nameExport, $pathExport, $persistArg),
-            'if ($__perfMemoHit !== null): echo $__perfMemoHit; ',
-            'else: ob_start(); ?>',
-            $innerCall,
-            '<?php $__perfMemoHtml = (string) ob_get_clean(); ',
-            sprintf('if ($__perfMemoKey !== null) { $__perfRt->memoPut($__perfMemoKey, $__perfMemoHtml%s); } ', $persistArg),
-            'echo $__perfMemoHtml; endif; ?>',
-        ]);
-    }
-
-    private function emitFunctionCall(ComponentTag $tag, string $path, string $strategyName, bool $isLeaf = false, bool $usesThis = true, bool $isNestedSelf = false, ?string $fn = null, ?string $precomputedAttrs = null, ?string $precomputedBoundKeys = null): string
-    {
-        $fn ??= BladeWrapper::functionName($path);
-        $hash = substr($fn, strlen('perf_blade_'));
-        $pathExport = var_export($path, true);
-        $nameExport = var_export($tag->name, true);
-        $strategyExport = var_export($strategyName, true);
-        $attrPhp = $precomputedAttrs ?? AttributePhpEmitter::compile($tag->attributes);
-        $boundKeysPhp = $precomputedBoundKeys ?? AttributePhpEmitter::boundKeysPhp($tag->attributes);
-        $boundArg = $boundKeysPhp !== '[]' ? ', '.$boundKeysPhp : '';
-        $thisExpr = $usesThis ? '$__this ?? (isset($this) ? $this : null)' : 'null';
-
-        $slotsVar = '$__perfSlots_'.$hash;
-        $slotsStackVar = '$__perfSlotsStack_'.$hash;
-        $dataVar = '$__perfData_'.$hash;
-        $dataStackVar = '$__perfDataStack_'.$hash;
-        $timerVar = '$__perfT0_'.$hash;
-        $timerStackVar = '$__perfT0Stack_'.$hash;
-
-        $parts = [];
-        $parts[] = sprintf(
-            '<?php $__perfRt = \\Olgun\\PagePerformance\\Blade\\BladeRuntime::instance(); if (! function_exists(%s)) { require_once $__perfRt->compileFunction(%s); } ',
-            var_export($fn, true),
-            $pathExport,
-        );
-
-        if ($tag->selfClosing) {
-            $parts[] = sprintf('$__perfT0 = $__perfRt->beginCall(%s, %s, %s); ', $nameExport, $strategyExport, $pathExport);
-
-            if ($isLeaf) {
-                $parts[] = sprintf('try { %s($__perfRt, [], %s, [], %s%s); } finally { if ($__perfT0 !== 0) { $__perfRt->endCall($__perfT0, %s, %s); } } ?>', $fn, $attrPhp, $thisExpr, $boundArg, $nameExport, $strategyExport);
-            } else {
-                $parts[] = sprintf('$__perfAttrs = %s; $__perfRt->pushData($__perfAttrs); ', $attrPhp);
-                $parts[] = sprintf('try { %s($__perfRt, [], $__perfAttrs, [], %s%s); } finally { $__perfRt->popData(); if ($__perfT0 !== 0) { $__perfRt->endCall($__perfT0, %s, %s); } } ?>', $fn, $thisExpr, $boundArg, $nameExport, $strategyExport);
-            }
-
-            return implode('', $parts);
-        }
-
-        $isRecursive = $isNestedSelf || str_contains($tag->defaultSlot, $fn);
-
-        foreach ($tag->namedSlots as $slotData) {
-            if ($isRecursive || str_contains($slotData['body'], $fn)) {
-                $isRecursive = true;
-                break;
-            }
-        }
-
-        if ($isRecursive) {
-            $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $slotsVar, $slotsStackVar, $slotsVar);
-            $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $dataVar, $dataStackVar, $dataVar);
-            $parts[] = sprintf('if (isset(%s)) { %s[] = %s; } ', $timerVar, $timerStackVar, $timerVar);
-        }
-
-        $parts[] = sprintf('%s = $__perfRt->beginCall(%s, %s, %s); ', $timerVar, $nameExport, $strategyExport, $pathExport);
-        $parts[] = sprintf('%s = %s; %s = []; $__perfRt->pushData(%s); ?>', $dataVar, $attrPhp, $slotsVar, $dataVar);
-
-        foreach ($tag->namedSlots as $slotName => $slotData) {
-            $slotAttrPhp = AttributePhpEmitter::compile($slotData['attributes'], escapeBound: true);
-            $parts[] = '<?php ob_start(); ?>'.$slotData['body'].sprintf(
-                '<?php %s[%s] = new \\Illuminate\\View\\ComponentSlot(trim((string) ob_get_clean()), %s); ?>',
-                $slotsVar,
-                var_export($slotName, true),
-                $slotAttrPhp,
-            );
-        }
-
-        if (! isset($tag->namedSlots['slot'])) {
-            $parts[] = '<?php ob_start(); ?>'.$tag->defaultSlot.sprintf(
-                '<?php %s[\'slot\'] = new \\Illuminate\\View\\ComponentSlot(trim((string) ob_get_clean())); ',
-                $slotsVar,
-            );
-        } else {
-            $parts[] = '<?php ';
-        }
-
-        $parts[] = sprintf('$__perfRt->pushSlots(%s); ', $slotsVar);
-        $parts[] = sprintf(
-            'try { %s($__perfRt, [], %s, %s, %s%s); } finally { $__perfRt->popData(); if (%s !== 0) { $__perfRt->endCall(%s, %s, %s); } ',
-            $fn,
-            $dataVar,
-            $slotsVar,
-            $thisExpr,
-            $boundArg,
-            $timerVar,
-            $timerVar,
-            $nameExport,
-            $strategyExport,
-        );
-
-        if ($isRecursive) {
-            $parts[] = sprintf('if (! empty(%s)) { %s = array_pop(%s); } else { unset(%s); } ', $timerStackVar, $timerVar, $timerStackVar, $timerVar);
-            $parts[] = sprintf('if (! empty(%s)) { %s = array_pop(%s); } else { unset(%s); } ', $slotsStackVar, $slotsVar, $slotsStackVar, $slotsVar);
-            $parts[] = sprintf('if (! empty(%s)) { %s = array_pop(%s); } else { unset(%s); } } ?>', $dataStackVar, $dataVar, $dataStackVar, $dataVar);
-        } else {
-            $parts[] = sprintf('unset(%s, %s, %s); } ?>', $timerVar, $slotsVar, $dataVar);
-        }
-
-        return implode('', $parts);
     }
 }
