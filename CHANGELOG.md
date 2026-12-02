@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.0
+
+- **Direct-variable `@props` compilation (`DirectPropsCompiler`, `BladeWrapper`, `PhpImportHoister`):**
+  - Emits direct PHP compiled-variable (CV) assignments for eligible `@props` anonymous components instead of `extract()`, letting PHP OPcache/JIT keep every prop in native stack slots without dynamic symbol-table allocation.
+  - Verifies safety with `PhpToken::tokenize()` and falls back to `extract()` for undeclared named slots, self-referential RHS assignments, conditional/braceless assignments, post-`foreach` reads, `@props`/`@aware` name overlaps, `$app`/`$errors` shadowing, and `@include`.
+- **Call-site preamble hoisting, single-echo slot `ob_start()` elision, leaf `@aware` stack elision, and compile-time static memo keys (`BladeCallEmitter`, `BladeCompiler`, `BladeRuntime`, `BladeMemoStore`):**
+  - Hoists `$__perfRt = BladeRuntime::instance()` and unique `function_exists()`/`require_once` guards once per top-level template (cuts 200-tag compiled view PHP by `65.0%`: `281,000 B` → `98,296 B`, and removes per-iteration runtime lookups inside loops).
+  - Elides `ob_start()`/`ob_get_clean()` for both static slots AND single escaped `{{ $expr }}` slots (when standard Laravel `e(%s)` compilation is active), and omits `pushData()`/`popData()`/`try..finally` on non-observing leaf calls when no `@aware` descendant or dynamic include is present (`2.05x` faster paired leaf, `1.60x` faster dynamic-slot cards).
+  - Emits compile-time static memo keys with direct `$__perfRt->memoStore->entries[$key]` fast-path hits (`10.04x` faster on 5k static memo renders) and single-call `BladeRuntime::memoFetchFor()` on dynamic memo calls (`1.20x` faster), while keeping full `BladeProfiler` / `TraceRecorder` telemetry via `$__perfRt->observing` and `BladeRuntime::callObserved()`.
+  - Fixes `BladeRuntime::compileFunction()` to verify `is_file()` before returning a cached compiled-function path so long-lived workers recover cleanly after `php artisan view:clear`.
+- **Faster `BladeAttributeBag`, `BladeWhitespaceCompactor`, `ComponentResolver`, and HTTP middleware:**
+  - Adds a zero-intermediate-array fast-path for `BladeAttributeBag::merge(['class' => '...'])` preserving exact attribute key order, and skips `htmlspecialchars()` on strings without HTML metacharacters.
+  - Compiles `BladeWhitespaceCompactor` structural tags into a first-letter PCRE2 trie with possessive quantifiers, a combined lookahead pass, and a case-sensitive fast-path (`1.84x` faster with 100% parity).
+  - Tracks per-compile-pass `ComponentResolver` cache epochs (`beginCompilePass()`/`endCompilePass()`) to eliminate duplicate `is_file()`/`filemtime()` syscalls within one template while preserving live `filemtime()` invalidation across passes.
+  - Caches formatted `Link` preload headers in `AddPerformanceHints` keyed by the preload array (`1.22x` faster across 5k requests) and fixes case-insensitive `<SVG>` detection in `DeduplicateSvgIcons`.
+- **Agent skill documentation:** documents `php artisan perf:blade-parity` and `page-performance.guard` (`PAGE_PERFORMANCE_GUARD`) session guard isolation.
+
 ## 0.7.0
 
 - **Zero-coupling compatibility bridge with `olgunozoktas/laravel-blade-optimizer` (`ExternalBladeBridge`):**

@@ -29,6 +29,11 @@ Read this file when diagnosing a specific finding, configuring CI gates, or veri
 - Byte tolerance (`--byte-tolerance=5`, minimum `+256 B` floor): `wire_bytes`, `snapshot_bytes`.
 - Never compared in CI: wall milliseconds, database milliseconds, peak memory.
 
+## Blade parity and session guard checks (`perf:blade-parity`, `page-performance.guard`)
+
+- `php artisan perf:blade-parity <urls...> [--as=] [--host=] [--ignore-whitespace] [--json]` renders each URL twice in-process (optimizer OFF vs ON), clears compiled views plus `Component::flushCache()` and the view finder cache between passes, normalizes volatile tokens (`_token`, `csrf-token`, `wire:snapshot`, `wire:id`, `nonce`), and prints the exact byte offset, line number, and excerpt of the first mismatch (exit `0` when all match, `1` on any diff). Refuses to run in production.
+- `page-performance.guard` (default `'web'`, env `PAGE_PERFORMANCE_GUARD`) pins `--as=` session writes to `Auth::guard($guard)->getName()` and resets `Auth::shouldUse($defaultGuard)` plus `Auth::forgetGuards()` between pages so token-guard API routes (`RequestGuard`) measured earlier never break subsequent web pages.
+
 ## Honest limits
 
 1. **Per-component Livewire phase timing is local-only:** Livewire gates its `profile` event on `app.debug`. Snapshot byte size works in every environment.

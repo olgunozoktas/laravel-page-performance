@@ -18,10 +18,10 @@ use UnitEnum;
 final class BladeMemoStore
 {
     /** @var array<string, string> */
-    private array $entries = [];
+    public array $entries = [];
 
     /** @var array<string, string> */
-    private array $persistentEntries = [];
+    public array $persistentEntries = [];
 
     public function __construct(
         private readonly int $limit = 2_048,
@@ -108,6 +108,30 @@ final class BladeMemoStore
         }
 
         return $this->entries[$key] ?? null;
+    }
+
+    /**
+     * Combined key computation + cache lookup for dynamic memo call sites.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    public function fetchFor(
+        string $component,
+        array $params,
+        string $slotFingerprint,
+        ?string $localePrefix,
+        ?string &$resolvedKey,
+        bool $persistent = false,
+    ): ?string {
+        $resolvedKey = $this->key($component, $params, $slotFingerprint, $localePrefix);
+
+        if ($resolvedKey === null) {
+            return null;
+        }
+
+        return $persistent
+            ? ($this->persistentEntries[$resolvedKey] ?? $this->entries[$resolvedKey] ?? null)
+            : ($this->entries[$resolvedKey] ?? null);
     }
 
     public function put(string $key, string $html, bool $persistent = false): void

@@ -1,13 +1,13 @@
 ---
 name: page-performance
-description: "Use when profiling or auditing Laravel speed, queries, Livewire, SEO, or CWV: perf:pages, perf:requests, perf:audit, perf:blade-plan, perf:trace, /_perf/profiler."
+description: "Use for Laravel speed, queries, Livewire, SEO, CWV: perf:pages, perf:requests, perf:audit, perf:blade-plan, perf:blade-parity, perf:trace, /_perf/profiler."
 ---
 
 # Laravel Page Performance
 
 Measure first before changing code. Guessing from source wastes time on micro-optimizations while missing real query or payload defects.
 
-Install `olgunozoktas/laravel-page-performance` in `require-dev` for profiling and static auditing. Install `olgunozoktas/laravel-blade-optimizer` in `require` for production Blade and HTML optimization; both integrate automatically via `ExternalBladeBridge`.
+Install `olgunozoktas/laravel-page-performance` in `require-dev` for profiling and static auditing. Install `olgunozoktas/laravel-blade-optimizer` in `require` for production Blade and HTML optimization once the repository is public or configured in `composer.json`; until then, standalone `laravel-page-performance` runs the identical Blade optimizer runtime. Both integrate automatically via `ExternalBladeBridge`.
 
 ## 1. Run deterministic sweeps and static audits
 
@@ -18,13 +18,16 @@ php artisan perf:pages --snapshot-breakdown                 # Livewire property 
 php artisan perf:pages --save-baseline=perf-baseline.json   # record deterministic CI baseline
 php artisan perf:pages --compare=perf-baseline.json --byte-tolerance=5
 php artisan perf:requests                                   # POST/API mutations (rolled back)
+php artisan perf:blade-parity / /dashboard --as=me@example.com
 php artisan perf:audit                                      # 22 Blade/Livewire/Alpine/CWV rules
 php artisan perf:audit --changed                            # git-modified files only
 php artisan perf:blade-plan --detail                        # classify fold / memo / compile / exclude
 ```
 
-- Check the command exit code before acting (`0` = passed/measured; `1` = regression or error findings; `2` = nothing measured or bad usage).
+- Check the command exit code before acting (`0` = passed/measured; `1` = regression, parity diff, or error findings; `2` = nothing measured or bad usage).
 - Always run `php -d opcache.enable_cli=1` on a quiet machine (`uptime` load below CPU core count) before acting on millisecond columns.
+- Run `perf:blade-parity` on representative public and signed-in routes before turning on the Blade compile tier. Strict byte-for-byte mode is the default; add `--ignore-whitespace` only when whitespace compaction is enabled.
+- Set `page-performance.guard` (default `'web'`, env `PAGE_PERFORMANCE_GUARD`) to the app's session guard when signing in with `--as=`. `SessionGuardHelper` resolves the session key from that guard and resets `Auth::forgetGuards()` between pages so token-guard API routes never break later web pages.
 - Build the optional zero-dependency Rust engine (`bash vendor/olgunozoktas/laravel-page-performance/bin/build-rust.sh`) for large repositories: `27.54 ms` vs `262.46 ms` PHP (`9.5x`) on 3,178 files and `12.28 ms` vs `185.36 ms` PHP (`15.1x`) on 628 components with 0 diffs (measured 2026-12-01).
 
 Read [references/defects-and-gates.md](references/defects-and-gates.md) for the complete defect vocabulary, 22 static rules, CI baseline rules, and honest limits.

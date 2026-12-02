@@ -71,7 +71,7 @@ it('keeps BladeAttributeBag fast-path merge in exact parity with Laravel Compone
         ->and($fast->getAttributes()['id'])->toBe('save-btn');
 });
 
-it('evaluates dynamic attributes once per memo miss and serves hits via single-lookup memoFetch', function (): void {
+it('evaluates dynamic attributes once per memo miss and serves hits via single-call memoFetchFor', function (): void {
     $dir = sys_get_temp_dir().'/perf-opt-memo-'.uniqid();
     mkdir($dir, 0755, true);
     file_put_contents($dir.'/pill.blade.php', "@props(['label'])\n<span class=\"pill\">{{ \$label }}</span>");
@@ -84,7 +84,7 @@ it('evaluates dynamic attributes once per memo miss and serves hits via single-l
     $compiled = $compiler->compile('<x-optmemo::pill :label="$next()" />');
 
     expect($compiled)->toContain('$__perfMemoAttrs =')
-        ->and($compiled)->toContain('memoFetch(')
+        ->and($compiled)->toContain('memoFetchFor(')
         ->and(substr_count($compiled, '$next()'))->toBe(1);
 
     $calls = 0;

@@ -9,33 +9,25 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\ViewErrorBag;
 use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
-use Illuminate\View\ComponentAttributeBag;
 use Illuminate\View\Factory as ViewFactory;
 use Olgun\PagePerformance\Trace\TraceRecorder;
 
 /**
- * Runtime support for compiled Blade component functions.
- *
- * Key advantages over upstream Blaze:
- * - Zero `View::composer('*')` overhead in production: resolved once via {@see instance()}.
- * - Separate compiled-function cache directory (`perf-blade/`), leaving Laravel's
- *   own compiled view files untouched so `view()` and `@include()` never break.
- * - Bounded request memoization (`memoLimit`, default 2,048 entries) supporting
- *   both self-closing components and static-slot components with fast scalar keys.
- * - Full `@aware` parity: kebab-case to camelCase key normalization, slot lookup,
- *   callable default evaluation, and cross-boundary fallback to Blade's `$__env`.
- * - Unified `beginCall`/`endCall` hooks for both `BladeProfiler` and `TraceRecorder`
- *   with zero production overhead when neither observer is attached.
+ * Runtime support for compiled Blade component functions: OPcache function
+ * compilation, `@aware` stack, bounded request/persistent memoization, and
+ * zero-overhead observer hooks (`BladeProfiler` + `TraceRecorder`).
  */
 final class BladeRuntime
 {
     private static ?self $instance = null;
 
+    public bool $observing = false;
+
     private bool $folding = false;
 
     private readonly BladeAwareStack $awareStack;
 
-    private readonly BladeMemoStore $memoStore;
+    public readonly BladeMemoStore $memoStore;
 
     private ?BladeProfiler $profiler = null;
 
@@ -130,6 +122,7 @@ final class BladeRuntime
     public function attachProfiler(?BladeProfiler $profiler): void
     {
         $this->profiler = $profiler;
+        $this->observing = $this->profiler !== null || $this->traceRecorder !== null;
     }
 
     public function profiler(): ?BladeProfiler
@@ -140,6 +133,7 @@ final class BladeRuntime
     public function attachTraceRecorder(?TraceRecorder $recorder): void
     {
         $this->traceRecorder = $recorder;
+        $this->observing = $this->profiler !== null || $this->traceRecorder !== null;
     }
 
     public function traceRecorder(): ?TraceRecorder
@@ -149,7 +143,7 @@ final class BladeRuntime
 
     public function beginCall(string $name, string $strategy, ?string $file = null): int
     {
-        if ($this->profiler === null && $this->traceRecorder === null) {
+        if (! $this->observing) {
             return 0;
         }
 
@@ -180,11 +174,39 @@ final class BladeRuntime
     }
 
     /**
+     * Invoke a compiled component function wrapped in profiler/tracer timing.
+     * Only entered when {@see $observing} is true; production calls invoke `$fn` directly.
+     *
+     * @param  callable(self, array<string, mixed>, array<string, mixed>, array<string, mixed>, ?object, array<string, bool>): void  $fn
+     * @param  array<string, mixed>  $attributes
+     * @param  array<string, mixed>  $slots
+     * @param  array<string, bool>  $boundKeys
+     */
+    public function callObserved(
+        callable $fn,
+        string $name,
+        string $strategy,
+        string $file,
+        array $attributes,
+        array $slots,
+        ?object $thisObj = null,
+        array $boundKeys = [],
+    ): void {
+        $t0 = $this->beginCall($name, $strategy, $file);
+
+        try {
+            $fn($this, [], $attributes, $slots, $thisObj, $boundKeys);
+        } finally {
+            $this->endCall($t0, $name, $strategy);
+        }
+    }
+
+    /**
      * Compile (or reuse cached) PHP function file for an anonymous component.
      */
     public function compileFunction(string $sourcePath): string
     {
-        if (isset($this->compiledPaths[$sourcePath])) {
+        if (isset($this->compiledPaths[$sourcePath]) && is_file($this->compiledPaths[$sourcePath])) {
             return $this->compiledPaths[$sourcePath];
         }
 
@@ -242,33 +264,7 @@ final class BladeRuntime
      */
     public function mergeAttributes(array $attributes): array
     {
-        if (! array_key_exists('attributes', $attributes)) {
-            return $attributes;
-        }
-
-        $parent = $attributes['attributes'];
-
-        if (! $parent instanceof ComponentAttributeBag) {
-            $attributes['attributes'] = $this->folding
-                ? self::sanitizeFoldedAttribute($parent)
-                : LaravelBladeCompiler::sanitizeComponentAttribute($parent);
-
-            return $attributes;
-        }
-
-        unset($attributes['attributes']);
-
-        /** @var array<string, mixed> $parentAttrs */
-        $parentAttrs = $parent->getAttributes();
-
-        if ($attributes === [] && ! array_key_exists('class', $parentAttrs) && ! array_key_exists('style', $parentAttrs)) {
-            return $parentAttrs;
-        }
-
-        /** @var array<string, mixed> $merged */
-        $merged = (new BladeAttributeBag($parentAttrs))->merge($attributes, false)->getAttributes();
-
-        return $merged;
+        return BladeAttributeBag::mergeForwarded($attributes, $this->folding);
     }
 
     /**
@@ -325,12 +321,31 @@ final class BladeRuntime
     {
         $hit = $this->memoStore->getOrNull($key, $persistent);
 
-        if ($hit === null) {
-            return null;
+        if ($hit !== null && $this->observing) {
+            $this->recordMemoHit($name, $file);
         }
 
-        if ($this->profiler !== null || $this->traceRecorder !== null) {
-            $this->recordMemoHit($name, $file);
+        return $hit;
+    }
+
+    /**
+     * Combined single-call memo key computation + cache lookup for dynamic memo calls.
+     *
+     * @param  array<string, mixed>  $params
+     */
+    public function memoFetchFor(
+        string $component,
+        array $params,
+        string $slotFingerprint,
+        ?string $file,
+        ?string &$resolvedKey,
+        bool $persistent = false,
+    ): ?string {
+        $locale = $persistent ? $this->app->getLocale() : null;
+        $hit = $this->memoStore->fetchFor($component, $params, $slotFingerprint, $locale, $resolvedKey, $persistent);
+
+        if ($hit !== null && $this->observing) {
+            $this->recordMemoHit($component, $file);
         }
 
         return $hit;

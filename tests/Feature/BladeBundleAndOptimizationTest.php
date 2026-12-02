@@ -93,21 +93,22 @@ BLADE);
 
     PagePerformance::optimize()->in($this->compDir, memo: true);
 
-    // Off by default: static call stays memoized at runtime.
+    // Off by default: static call stays memoized at runtime (using compile-time static memo key).
     $compiledDefault = Blade::compileString('<x-v6::icon name="check" />');
-    expect($compiledDefault)->toContain('memoKey')
+    expect($compiledDefault)->toContain('memoStore->entries[')
+        ->and($compiledDefault)->toContain('memoPut(')
         ->and($compiledDefault)->toContain('perf_blade_');
 
     // Enabled: 100%-static call promotes to compile-time fold (0 ms runtime),
-    // while dynamic call stays memoized!
+    // while dynamic call stays memoized via single-call memoFetchFor!
     PagePerformance::promoteStaticMemoToFold(true);
     $compiledStatic = Blade::compileString('<x-v6::icon name="check" />');
     $compiledDynamic = Blade::compileString('<x-v6::icon :name="$iconName" />');
 
     expect($compiledStatic)->not->toContain('perf_blade_')
-        ->and($compiledStatic)->not->toContain('memoKey')
+        ->and($compiledStatic)->not->toContain('memoPut(')
         ->and($compiledStatic)->toContain('<i class="icon icon-check"></i>')
-        ->and($compiledDynamic)->toContain('memoKey');
+        ->and($compiledDynamic)->toContain('memoFetchFor(');
 });
 
 it('elides recursion stack variables on non-recursive calls while preserving nested same-component safety', function (): void {

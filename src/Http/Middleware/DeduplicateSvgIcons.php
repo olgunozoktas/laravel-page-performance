@@ -30,7 +30,7 @@ final class DeduplicateSvgIcons
 
         $content = $response->getContent();
 
-        if (! is_string($content) || ! str_contains($content, '<svg')) {
+        if (! is_string($content) || stripos($content, '<svg') === false) {
             return $response;
         }
 
