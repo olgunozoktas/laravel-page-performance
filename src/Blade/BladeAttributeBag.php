@@ -228,9 +228,20 @@ final class BladeAttributeBag extends ComponentAttributeBag
 
     public function __toString(): string
     {
+        return self::renderRaw($this->attributes);
+    }
+
+    /**
+     * Render a raw attribute array directly to an HTML attribute string without
+     * allocating a `BladeAttributeBag` instance.
+     *
+     * @param  array<array-key, mixed>  $attributes
+     */
+    public static function renderRaw(array $attributes): string
+    {
         $out = '';
 
-        foreach ($this->attributes as $key => $value) {
+        foreach ($attributes as $key => $value) {
             if ($value === false || $value === null) {
                 continue;
             }
@@ -251,6 +262,56 @@ final class BladeAttributeBag extends ComponentAttributeBag
             $trimmed = trim($str);
             $escaped = str_contains($trimmed, '"') ? str_replace('"', '\\"', $trimmed) : $trimmed;
             $out .= ($out === '' ? '' : ' ').$keyStr.'="'.$escaped.'"';
+        }
+
+        return $out;
+    }
+
+    /**
+     * Render `$attributes->merge(['class' => $defaultClass])` directly to an HTML
+     * attribute string with zero `BladeAttributeBag` object allocations and exact
+     * Laravel key ordering (`class` emitted first).
+     *
+     * @param  array<array-key, mixed>  $attributes
+     */
+    public static function renderWithClass(array $attributes, string $defaultClass): string
+    {
+        if (strpbrk($defaultClass, '&"\'<>') !== false) {
+            $defaultClass = htmlspecialchars($defaultClass, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
+        }
+
+        $rawExisting = $attributes['class'] ?? '';
+        $existing = is_string($rawExisting)
+            ? $rawExisting
+            : (is_scalar($rawExisting) || $rawExisting instanceof \Stringable ? (string) $rawExisting : '');
+        $mergedClass = $defaultClass === ''
+            ? $existing
+            : ($existing === '' || $existing === $defaultClass ? $defaultClass : $defaultClass.' '.$existing);
+        $trimmedClass = trim($mergedClass);
+        $escapedClass = str_contains($trimmedClass, '"') ? str_replace('"', '\\"', $trimmedClass) : $trimmedClass;
+        $out = 'class="'.$escapedClass.'"';
+
+        foreach ($attributes as $key => $value) {
+            if ($key === 'class' || $value === false || $value === null) {
+                continue;
+            }
+
+            $keyStr = (string) $key;
+
+            if ($value === true) {
+                $value = ($keyStr === 'x-data' || str_starts_with($keyStr, 'wire:')) ? '' : $keyStr;
+            }
+
+            if (is_string($value) && str_starts_with($value, '__PERF_FOLD_') && FoldPlaceholderEngine::isPlaceholder($value)) {
+                $out .= ' [PERF_ATTR:'.$value.':'.$keyStr.']';
+
+                continue;
+            }
+
+            $str = is_string($value) ? $value : (is_scalar($value) || $value instanceof \Stringable ? (string) $value : '');
+            $trimmed = trim($str);
+            $escaped = str_contains($trimmed, '"') ? str_replace('"', '\\"', $trimmed) : $trimmed;
+            $out .= ' '.$keyStr.'="'.$escaped.'"';
         }
 
         return $out;
