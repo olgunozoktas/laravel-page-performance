@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - **Direct-variable `@props` compilation (`DirectPropsCompiler`, `BladeWrapper`, `PhpImportHoister`):**
   - Emits direct PHP compiled-variable (CV) assignments for eligible `@props` anonymous components instead of `extract()`, letting PHP OPcache/JIT keep every prop in native stack slots without dynamic symbol-table allocation.
@@ -15,6 +15,7 @@
   - Compiles `BladeWhitespaceCompactor` structural tags into a first-letter PCRE2 trie with possessive quantifiers, a combined lookahead pass, and a case-sensitive fast-path (`1.84x` faster with 100% parity).
   - Tracks per-compile-pass `ComponentResolver` cache epochs (`beginCompilePass()`/`endCompilePass()`) to eliminate duplicate `is_file()`/`filemtime()` syscalls within one template while preserving live `filemtime()` invalidation across passes.
   - Caches formatted `Link` preload headers in `AddPerformanceHints` keyed by the preload array (`1.22x` faster across 5k requests) and fixes case-insensitive `<SVG>` detection in `DeduplicateSvgIcons`.
+- **Agent skill documentation:** documents `php artisan perf:blade-parity` and `page-performance.guard` (`PAGE_PERFORMANCE_GUARD`) session guard isolation.
 
 ## 0.7.0
 
