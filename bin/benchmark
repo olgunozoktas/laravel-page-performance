@@ -1,0 +1,57 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Package-level CLI runner for `perf:benchmark` via Orchestra Testbench.
+ *
+ * Examples:
+ *   php -d opcache.enable_cli=1 bin/benchmark
+ *   php -d opcache.enable_cli=1 bin/benchmark --suite=blade --runs=9 --save=/tmp/before.json
+ *   php -d opcache.enable_cli=1 bin/benchmark --compare=/tmp/before.json --format=markdown
+ */
+
+require __DIR__.'/../vendor/autoload.php';
+
+use Illuminate\Contracts\Console\Kernel as ConsoleKernel;
+use Illuminate\Foundation\Application;
+use Olgun\PagePerformance\PagePerformanceServiceProvider;
+use Orchestra\Testbench\Concerns\CreatesApplication;
+use Symfony\Component\Console\Input\ArgvInput;
+use Symfony\Component\Console\Output\ConsoleOutput;
+
+$boot = new class
+{
+    use CreatesApplication;
+
+    /**
+     * @return array<int, class-string>
+     */
+    protected function getPackageProviders($app): array
+    {
+        return [PagePerformanceServiceProvider::class];
+    }
+
+    public function bootApp(): Application
+    {
+        return $this->createApplication();
+    }
+};
+
+$app = $boot->bootApp();
+$app['config']->set('app.key', 'base64:'.base64_encode(random_bytes(32)));
+$app['config']->set('app.debug', false);
+
+/** @var ConsoleKernel $kernel */
+$kernel = $app->make(ConsoleKernel::class);
+
+$argv = $_SERVER['argv'] ?? ['bin/benchmark'];
+$args = array_slice($argv, 1);
+$input = new ArgvInput(['artisan', 'perf:benchmark', ...$args]);
+$output = new ConsoleOutput;
+
+$status = $kernel->handle($input, $output);
+$kernel->terminate($input, $status);
+
+exit($status);

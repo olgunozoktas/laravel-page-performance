@@ -65,6 +65,9 @@
     "minimum-stability": "stable",
     "prefer-stable": true,
     "scripts": {
+        "bench": [
+            "@php -d opcache.enable_cli=1 bin/benchmark"
+        ],
         "lint": [
             "@php vendor/bin/pint"
         ],

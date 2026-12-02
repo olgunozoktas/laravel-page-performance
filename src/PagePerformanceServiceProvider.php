@@ -27,6 +27,7 @@ use Olgun\PagePerformance\Console\CheckBladeParity;
 use Olgun\PagePerformance\Console\MeasurePages;
 use Olgun\PagePerformance\Console\MeasureRequests;
 use Olgun\PagePerformance\Console\PlanBladeOptimization;
+use Olgun\PagePerformance\Console\RunBenchmarks;
 use Olgun\PagePerformance\Console\TraceClearCommand;
 use Olgun\PagePerformance\Console\TraceListCommand;
 use Olgun\PagePerformance\Console\TraceShowCommand;
@@ -144,6 +145,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             AuditPerformance::class,
             CheckBladeParity::class,
             PlanBladeOptimization::class,
+            RunBenchmarks::class,
             TraceListCommand::class,
             TraceShowCommand::class,
             TraceClearCommand::class,
