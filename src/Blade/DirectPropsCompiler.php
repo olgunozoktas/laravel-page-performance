@@ -386,7 +386,7 @@ final readonly class DirectPropsCompiler
         }
 
         if ($needsSlot) {
-            $lines[] = "\$slot = \$__slots['slot'] ?? new \\Illuminate\\View\\ComponentSlot('');";
+            $lines[] = "\$slot = \$__slots['slot'] ?? new \\Olgun\\PagePerformance\\Blade\\BladeSlot('');";
         }
 
         return implode("\n", $lines)."\n";

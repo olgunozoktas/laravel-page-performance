@@ -119,6 +119,17 @@ Measured on PHP 8.4 (`opcache.enable_cli=1`, median of 7 runs after warmup, `202
 | Compiled PHP view size (200 paired tags) | `281,000 B` | **`98,296 B`** | **2.86x smaller** (`-65.0%`) | Template-level preamble hoisting + `BladeRuntime::callObserved()` |
 | `AddPerformanceHints` middleware (5k reqs) | `19.688 ms` | **`16.140 ms`** | **1.22x** (`-18.0%`) | Config-keyed static `Link` header memoization |
 
+#### Runtime & Escaper Hot-Path Improvements (`v0.8.0` → Unreleased)
+
+Measured head-to-head on the same machine (`PHP 8.4`, `opcache.enable_cli=1`, `getrusage()` CPU ms, median of 9 runs after warmup, `2026-12-02`) with **100% byte-for-byte HTML parity**:
+
+| Workload (5,000 renders) | `v0.8.0` CPU | Current CPU | Speedup | Key Optimization |
+|---|---:|---:|---:|---|
+| Paired leaf `@props` + static slot (`295,000 B`) | `7.339 ms` | **`3.921 ms`** | **1.87x** (`-46.6%`) | `EncodedHtmlEscaper`, `BladeSlot` lazy attributes, direct `$slot->toHtml()` |
+| Self-closing leaf `@props` (`195,000 B`) | `8.643 ms` | **`4.247 ms`** | **2.04x** (`-50.9%`) | `EncodedHtmlEscaper` bypasses Laravel 13 `new EncodedHtmlString` + Closure alloc |
+| Paired card `@props` + `merge()` + `{{ $slot }}` (`668,890 B`) | `25.426 ms` | **`12.580 ms`** | **2.02x** (`-50.5%`) | Zero-Bag `BladeAttributeBag::renderWithClass()`, `BladeSlot`, `EncodedHtmlEscaper` |
+| Memoized dynamic 1-prop (10 keys, `217,999 B`) | `5.244 ms` | **`1.424 ms`** | **3.68x** (`-72.8%`) | `BladeMemoEmitter` inline type-safe scalar fast-path (0 array alloc on hit) |
+
 ### 2. Static Code Audit (`perf:audit`) & Blade Advisor (`perf:blade-plan`)
 
 <picture>

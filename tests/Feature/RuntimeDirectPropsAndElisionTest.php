@@ -141,7 +141,7 @@ it('hoists runtime preamble once per template, elides ob_start for single-echo s
         ->and(substr_count($compiled, 'function_exists('))->toBe(1)
         ->and($compiled)->not->toContain('ob_start()')
         ->and($compiled)->not->toContain('pushData(')
-        ->and($compiled)->toContain('trim(e($body))');
+        ->and($compiled)->toContain('::escape($body))');
 
     $rendered = Blade::render($tpl, ['body' => '<script>x</script>']);
     expect($rendered)->toContain('&lt;script&gt;x&lt;/script&gt;')

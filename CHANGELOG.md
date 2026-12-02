@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Fast scalar HTML escaper bypassing Laravel 13 `EncodedHtmlString` + Closure allocations (`BladeEscaper`, `EncodedHtmlEscaper`, `BladeWrapper`, `BladeCallEmitter`, `AttributePhpEmitter`):**
+  - Rewrites standard `echo e(...)` calls inside compiled components, single-echo slots, and interpolated attributes via `PhpToken::tokenize()` to `EncodedHtmlEscaper::escape()` (Laravel 13+) or `BladeEscaper::escape()` (Laravel 12), eliminating per-echo `new EncodedHtmlString` and Closure allocations while honoring live `EncodedHtmlString::encodeUsing()` callbacks, `Blade::stringable()`, `Htmlable`, `DeferringDisplayableValue`, `BackedEnum`, and full UTF-8 `ENT_SUBSTITUTE` parity.
+  - Emits direct `echo $slot->toHtml();` for unmodified `{{ $slot }}` echoes in direct-props components.
+- **Lazy-attribute `BladeSlot extends ComponentSlot` (`BladeSlot`, `BladeCallEmitter`, `BladeWrapper`, `DirectPropsCompiler`):**
+  - Eliminates empty `ComponentAttributeBag` allocation on every default and attribute-less slot construction while keeping full `instanceof ComponentSlot` parity and lazily initializing `BladeAttributeBag` on first `$slot->attributes` access.
+- **Zero-Bag attribute rendering (`BladeAttributeBag::renderWithClass()`, `BladeAttributeBag::renderRaw()`, `BladeEscaper::tryEliminateAttributeBag()`):**
+  - Token-verifies direct-props components whose only `$attributes` references are `{{ $attributes }}` or `{{ $attributes->merge(['class' => 'literal']) }}` and renders directly from `$__attributes` with zero `BladeAttributeBag` object allocations (`2.02x` faster dynamic-slot cards vs `v0.8.0`).
+- **Inline 1-scalar-prop dynamic memo fast-path (`BladeMemoEmitter`):**
+  - Evaluates single dynamic attributes once into `$__perfMv` and checks a type-tagged scalar key (`d1:<hash>:s:|i:|b1|b0|n`) directly in `$__perfRt->memoStore->entries` with zero array allocation or method call on hit (`3.68x` faster than `v0.8.0` on 5k dynamic memo renders), falling back to `memoFetchFor()` for `>128`-byte strings, arrays, enums, and unmemoizable values while preserving `BladeProfiler` / `TraceRecorder` telemetry.
+
 ## 0.8.0
 
 - **Direct-variable `@props` compilation (`DirectPropsCompiler`, `BladeWrapper`, `PhpImportHoister`):**
