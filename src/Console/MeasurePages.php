@@ -14,6 +14,7 @@ use Olgun\PagePerformance\MeasurableRoute;
 use Olgun\PagePerformance\PageMeasurer;
 use Olgun\PagePerformance\PageReport;
 use Olgun\PagePerformance\PageResult;
+use Olgun\PagePerformance\QueryBottleneckAnalyzer;
 use Olgun\PagePerformance\RequestMeasurement;
 use Olgun\PagePerformance\RouteCatalogue;
 use Olgun\PagePerformance\SessionGuardHelper;
@@ -50,6 +51,8 @@ final class MeasurePages extends Command
         {--shuffle : Randomise page order, so an ordering effect becomes visible}
         {--timeout=15 : Seconds one page may take before it is called a loop; 0 switches the watchdog off}
         {--no-html-audit : Skip SEO, Core Web Vitals, and DOM HTML checks}
+        {--queries : Display per-page database query bottleneck breakdown (normalized SQL, timings, flags, call sites; zero raw bindings)}
+        {--slow-query-ms= : Threshold in ms above which a query is flagged SLOW (default page-performance.slow_query_ms)}
         {--snapshot-breakdown : Display top Livewire snapshot properties by byte size (property names only, never values)}
         {--save-baseline= : Save deterministic per-page counters to a JSON baseline file for CI regression checks}
         {--compare= : Compare deterministic per-page counters against a saved JSON baseline file and fail on regressions}
@@ -147,8 +150,15 @@ final class MeasurePages extends Command
             $comparison = BaselineComparator::compare($loaded, $baselineSnapshot, $tolerance);
         }
 
+        $showQueries = $this->option('queries') === true;
+        $slowQueryMs = $this->resolveSlowQueryThresholdMs();
+
         if ($this->option('json') === true) {
             $payload = $report->toArray();
+
+            if ($showQueries) {
+                $payload['query_breakdown'] = QueryBottleneckAnalyzer::collectAcrossPages($results, $slowQueryMs);
+            }
 
             if ($this->option('snapshot-breakdown') === true) {
                 $payload['snapshot_breakdown'] = $this->collectSnapshotBreakdown($results);
@@ -168,6 +178,10 @@ final class MeasurePages extends Command
         }
 
         $this->render($report);
+
+        if ($showQueries) {
+            $this->renderQueryBreakdown($results, $slowQueryMs, 'page');
+        }
 
         if ($this->option('snapshot-breakdown') === true) {
             $this->renderSnapshotBreakdown($results);

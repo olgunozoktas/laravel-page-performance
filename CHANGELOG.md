@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.0
+
+- **Zero-`BladeSlot` raw string-slot fast-path (`BladeEscaper::isSlotEchoOnly()`, `BladeCallEmitter`, `DirectPropsCompiler`, `BladeWrapper`, `BladeRuntime::callObserved()`):**
+  - Passes default-slot HTML directly as a raw `string` when no named slots or `@aware` stack are needed, skipping both `new BladeSlot(...)` and `['slot' => ...]` array allocations on inline and buffered paired component calls (`1.37x` faster paired leaf `@props` vs `v0.9.0`: `1.510 ms` → `1.101 ms` per 5k renders, `0.22 µs`/call), while automatically wrapping strings into `BladeSlot` in non-echo-only components (`$slot->isNotEmpty()`, `$slot->attributes`, `extract()` fallback) for 100% crash-proof parity.
+- **Multi-key bagless `$attributes->merge([...])` (`BladeAttributeRenderer::renderMerged()`):**
+  - Extracts zero-Bag attribute elimination and rendering into `BladeAttributeRenderer` and extends it to any static-literal `merge([...])` array (e.g. `merge(['type' => 'button', 'class' => 'btn', 'data-role' => 'cta', 'disabled' => false])`) with compile-time clean-default detection (`1.31x` faster paired multi-key buttons vs `v0.9.0`: `10.010 ms` → `7.645 ms` per 5k renders) and exact Laravel `ComponentAttributeBag::merge()` key order, `class`/`style` merging, and escaping.
+- **`View::share()` parity in `BladeWrapper` `extract()` fallback (`#43`):**
+  - Extracts `$__env->getShared()` in `BladeWrapper`'s fallback path with stock Laravel precedence (`caller attribute` > `View::share()` > `@props` default, preserving `$app`/`$errors` prop-shadowing guards) while keeping `DirectPropsCompiler` components at zero extra cost.
+- **Database query bottleneck profiling (`QueryBottleneckAnalyzer`, `QueryDigest::slowQueries()` / `topShapes()`, `perf:pages --queries`, `perf:requests --queries`, `TraceRecorder` / `perf:trace:show` / `/_perf/profiler`):**
+  - Adds `--queries` and `--slow-query-ms=` (default `page-performance.slow_query_ms = 50.0` ms, env `PAGE_PERFORMANCE_SLOW_QUERY_MS`, advisory profiling only — deterministic CI gates stay unchanged) to both `perf:pages` and `perf:requests`, printing top normalized SQL shapes ranked by cumulative time with `runs`, `total ms`, `max ms`, bottleneck flags (`SLOW`, `DUP`, `N+1`, top-level `SELECT *`, `LEADING-%`, `FUNC-IN-WHERE`, `OFFSET`, `ORDER-RAND`), and clickable `where` call sites, plus `query_breakdown` in `--json`.
+  - Guards `SELECT *` to top-level projections only (never false-positives on `count(*)` or `WHERE EXISTS (SELECT * ...)`) and checks parameterized `LIKE '%...'` bindings as a pure boolean at the capture boundary so zero raw binding values or PII ever enter digests, reports, or traces.
+  - Records top normalized `sql_queries` and slow-query recommendations inside `TraceRecorder`, renders a normalized SQL breakdown table in `perf:trace:show`, and adds a "Slowest SQL Queries" panel to `/_perf/profiler`.
+- **Extensible Benchmark Architecture (`perf:benchmark`, `bin/benchmark`, `composer bench`) & Pattern-Driven Core Refactors ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)):**
+  - Introduces a built-in repeatable benchmark framework using **Template Method** (`AbstractBenchmarkCase`), **Strategy** (`BenchmarkCase` & `BenchmarkReporter`: `table`, `json`, `markdown`), **Factory/Registry** (`BenchmarkRegistry`, 15 cases across 5 suites `blade`, `html`, `query`, `report`, `audit` + custom `page-performance.benchmarks` host cases), **Memento** (`BenchmarkBaseline` `--save=` / `--compare=` / `--fail-on-regression=`), and **Facade** (`BenchmarkRunner`), with SHA-256 byte-for-byte stock Blade parity verification and `OpcacheState` / `LoadState` warnings.
+  - Refactors `PageReport` (`578` → `371` lines) via **Strategy + Composite** (`FindingCollector` + 6 focused `FindingExtractor` classes) and single-pass Schwartzian sorting + run-median caching (**`9.8x–12.1x` faster** 30-page report generation with 100% identical JSON output hash).
+  - Refactors `HtmlAuditor` (`397` → `75` lines) via **Facade + Strategy + Flyweight Shared Context** (`HtmlAuditContext` + `SeoHtmlCheck`, `CoreWebVitalsHtmlCheck`, `DomAndAssetHtmlCheck`), allowing custom `HtmlCheck` strategies without modifying core code.
+
 ## 0.9.0
 
 - **Fast scalar HTML escaper bypassing Laravel 13 `EncodedHtmlString` + Closure allocations (`BladeEscaper`, `EncodedHtmlEscaper`, `BladeWrapper`, `BladeCallEmitter`, `AttributePhpEmitter`):**

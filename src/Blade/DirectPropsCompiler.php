@@ -35,35 +35,14 @@ final readonly class DirectPropsCompiler
 
     /** @var array<string, true> */
     private const array SAFE_BUILTIN_VARS = [
-        'slot' => true,
-        'attributes' => true,
-        '__env' => true,
-        '__perfBlade' => true,
-        '__perfRt' => true,
-        '__perfT0' => true,
-        '__perfAttrs' => true,
-        '__perfMemoAttrs' => true,
-        '__perfMemoKey' => true,
-        '__perfMemoHit' => true,
-        '__perfMemoHtml' => true,
-        '__perfScopeStack' => true,
-        '__currentLoopData' => true,
-        '__key' => true,
-        '__value' => true,
-        'loop' => true,
-        'scope' => true,
-        'app' => true,
-        'errors' => true,
-        '__livewire' => true,
-        '_instance' => true,
-        '__blaze' => true,
-        '_GET' => true,
-        '_POST' => true,
-        '_SERVER' => true,
-        '_COOKIE' => true,
-        '_FILES' => true,
-        '_ENV' => true,
-        '_REQUEST' => true,
+        'slot' => true, 'attributes' => true, '__env' => true, '__perfBlade' => true,
+        '__perfRt' => true, '__perfT0' => true, '__perfAttrs' => true,
+        '__perfMemoAttrs' => true, '__perfMemoKey' => true, '__perfMemoHit' => true,
+        '__perfMemoHtml' => true, '__perfScopeStack' => true, '__currentLoopData' => true,
+        '__key' => true, '__value' => true, 'loop' => true, 'scope' => true,
+        'app' => true, 'errors' => true, '__livewire' => true, '_instance' => true,
+        '__blaze' => true, '_GET' => true, '_POST' => true, '_SERVER' => true,
+        '_COOKIE' => true, '_FILES' => true, '_ENV' => true, '_REQUEST' => true,
         'GLOBALS' => true,
     ];
 
@@ -331,9 +310,22 @@ final readonly class DirectPropsCompiler
      * Emit direct compiled-variable assignments for `@props`, `@aware`, and `$slot`
      * with zero `extract()` calls and zero `$__data` array mutations.
      */
-    public static function emit(DirectiveParser $parsed, bool $needsAttributes, bool $needsSlot): string
-    {
+    public static function emit(
+        DirectiveParser $parsed,
+        bool $needsAttributes,
+        bool $needsSlot,
+        bool $slotIsRawString = false,
+    ): string {
         $lines = [];
+
+        if ($slotIsRawString) {
+            $lines[] = 'if (is_string($__slots)) { $slot = $__slots; $__slots = []; } else { $slot = ($__slots[\'slot\'] ?? null) instanceof \\Illuminate\\Contracts\\Support\\Htmlable ? $__slots[\'slot\']->toHtml() : (string) ($__slots[\'slot\'] ?? \'\'); }';
+        } elseif ($needsSlot) {
+            $lines[] = 'if (is_string($__slots)) { $__slots = [\'slot\' => new \\Olgun\\PagePerformance\\Blade\\BladeSlot($__slots)]; }';
+        } else {
+            $lines[] = 'if (is_string($__slots)) { $__slots = []; }';
+        }
+
         $unsetKeys = [];
 
         foreach ($parsed->props as $name => $meta) {
@@ -385,7 +377,7 @@ final readonly class DirectPropsCompiler
             );
         }
 
-        if ($needsSlot) {
+        if ($needsSlot && ! $slotIsRawString) {
             $lines[] = "\$slot = \$__slots['slot'] ?? new \\Olgun\\PagePerformance\\Blade\\BladeSlot('');";
         }
 

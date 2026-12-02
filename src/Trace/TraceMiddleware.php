@@ -59,7 +59,7 @@ final class TraceMiddleware
             $recorder = app(TraceRecorder::class);
 
             if ($recorder->isActive()) {
-                $recorder->recordQuery($query->sql, (float) $query->time);
+                $recorder->recordQuery($query->sql, (float) $query->time, $query->bindings);
             }
         });
 

@@ -162,6 +162,13 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
     <tbody id="comp-rows"></tbody>
   </table>
 </div>
+<div class="panel" id="sql-box" style="display:none">
+  <h2>Slowest SQL Queries (Normalized, Zero Bindings)</h2>
+  <table>
+    <thead><tr><th class="num">Runs</th><th class="num">Total</th><th class="num">Max</th><th>Flags</th><th>SQL</th></tr></thead>
+    <tbody id="sql-rows"></tbody>
+  </table>
+</div>
 <script{$nonceAttr}>
 (function(){
   var current = null;
@@ -205,6 +212,13 @@ td.num{text-align:right;font-variant-numeric:tabular-nums}
     document.getElementById('comp-rows').innerHTML = comps.map(function(c){
       var st = Object.keys(c.strategies||{}).map(function(k){ return c.strategies[k]+k[0]; }).join('/');
       return '<tr><td>'+esc(c.name)+'</td><td class="num">'+c.count+'</td><td>'+esc(st)+'</td><td class="num">'+fmt(c.self_time)+'</td><td class="num">'+fmt(c.total_ms)+'</td></tr>';
+    }).join('');
+
+    var sqls = (t.sql_queries||[]).filter(function(s){ return !q || (s.sql||'').toLowerCase().indexOf(q)!==-1; });
+    document.getElementById('sql-box').style.display = sqls.length ? 'block' : 'none';
+    document.getElementById('sql-rows').innerHTML = sqls.map(function(s){
+      var fl = (s.flags||[]).join(', ') || '-';
+      return '<tr><td class="num">'+(s.runs||0)+'</td><td class="num">'+fmt(s.total_ms)+'</td><td class="num">'+fmt(s.max_ms)+'</td><td>'+esc(fl)+'</td><td><code>'+esc(s.sql)+'</code></td></tr>';
     }).join('');
   }
   function loadTrace(id){
