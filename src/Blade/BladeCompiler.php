@@ -257,7 +257,7 @@ final class BladeCompiler
 
         $needsAwareStack = ! $strategy['isLeaf']
             || $hasAwareDescendants
-            || (! $tag->selfClosing && self::slotsMayContainDynamicInclude($compiledTag));
+            || (! $tag->selfClosing && self::slotsMayContainDynamicInclude($compiledTag, array_keys($this->blade->getCustomDirectives())));
 
         if ($canHoist) {
             $hoistedFns[$fn] = $path;
@@ -274,14 +274,17 @@ final class BladeCompiler
         return BladeCallEmitter::emitFunctionCall($compiledTag, $path, 'compiled', $needsAwareStack, $strategy['usesThis'], $isNestedSelf, $fn, null, null, $canHoist, $standardEcho);
     }
 
-    private static function slotsMayContainDynamicInclude(ComponentTag $tag): bool
+    /**
+     * @param  list<string>  $customDirectives
+     */
+    private static function slotsMayContainDynamicInclude(ComponentTag $tag, array $customDirectives = []): bool
     {
-        if (self::containsDynamicInclude($tag->defaultSlot)) {
+        if (self::containsDynamicInclude($tag->defaultSlot, $customDirectives)) {
             return true;
         }
 
         foreach ($tag->namedSlots as $slotData) {
-            if (self::containsDynamicInclude($slotData['body'])) {
+            if (self::containsDynamicInclude($slotData['body'], $customDirectives)) {
                 return true;
             }
         }
@@ -289,14 +292,31 @@ final class BladeCompiler
         return false;
     }
 
-    private static function containsDynamicInclude(string $body): bool
+    /**
+     * @param  list<string>  $customDirectives
+     */
+    private static function containsDynamicInclude(string $body, array $customDirectives = []): bool
     {
-        return str_contains($body, '@include')
+        if (str_contains($body, '@include')
             || str_contains($body, 'view(')
             || str_contains($body, '<livewire:')
             || str_contains($body, '@livewire')
             || str_contains($body, '<x-')
-            || preg_match('/<[a-zA-Z][\w-]*:/', $body) === 1;
+            || preg_match('/<[a-zA-Z][\w-]*:/', $body) === 1) {
+            return true;
+        }
+
+        if ($customDirectives !== [] && str_contains($body, '@')) {
+            foreach ($customDirectives as $directive) {
+                if ($directive !== ''
+                    && ! in_array($directive, ['perf', 'blaze', 'unblaze', 'endunblaze', 'perfSpeculationRules', 'bladeSpeculationRules'], true)
+                    && str_contains($body, '@'.$directive)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**

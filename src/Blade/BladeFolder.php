@@ -68,8 +68,9 @@ final class BladeFolder
         array $unsafe = [],
         bool $hasAwareDescendants = false,
     ): ?string {
-        $sourceKey = hash('xxh128', $source);
-        $reasons = $this->unsafeReasonsCache[$sourceKey] ??= FoldSafetyChecker::unsafeFoldReasons($source);
+        $customDirectives = array_keys($this->blade->getCustomDirectives());
+        $sourceKey = hash('xxh128', $source."\0".implode(',', $customDirectives));
+        $reasons = $this->unsafeReasonsCache[$sourceKey] ??= FoldSafetyChecker::unsafeFoldReasons($source, $customDirectives);
 
         if ($reasons !== []) {
             if ($this->strict) {
