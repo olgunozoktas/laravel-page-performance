@@ -138,6 +138,18 @@ return [
     'guard' => env('PAGE_PERFORMANCE_GUARD', 'web'),
 
     /*
+     * Optional extra resets run between renders in `perf:blade-parity`.
+     *
+     * By default `perf:blade-parity` calls `Kernel::terminate()`, forgets
+     * `scoped()` instances, flushes View/Livewire/Vite/Cookie/Session/Context
+     * state, and evicts non-framework singletons resolved for the first time
+     * during a render. List any boot-resolved singleton abstract (string) or
+     * custom reset callback (`callable(Application): void`) here if your app
+     * holds per-request state in a boot-initialized singleton or static property.
+     */
+    'parity_reset' => [],
+
+    /*
      * Built-in Blade component optimizer (compiled functions, bounded request
      * memoization, compile-time static folding with `@unblaze`).
      *

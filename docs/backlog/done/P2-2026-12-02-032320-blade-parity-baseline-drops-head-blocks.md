@@ -1,6 +1,7 @@
 # `perf:blade-parity` reports DIFF on every page: the standard-Blade side drops the page's JSON-LD blocks
 
 GitHub Issue: [#35](https://github.com/olgunozoktas/laravel-page-performance/issues/35)
+Done: 2026-12-02 (UTC) — added `ParityRequestResetter` to `CheckBladeParity` (runs `Kernel::terminate()`, trims per-request terminating callbacks, forgets `scoped()` instances and matching Facade caches, flushes `ViewFactory::flushState()` and request-added `View::share()` keys, resets `Session`, `CookieJar`, `Vite`, `Context`, and `Livewire::flushState()`, evicts newly-resolved non-infrastructure container singletons, and honors optional `config('page-performance.parity_reset')`), documented reset scope in README, and proved with `BladeParityIsolationTest` and 4 isolated `proof-copy` mutation checks.
 Created: 2026-12-02 (UTC)
 Priority: **P2**
 Tags: bug, back-end, blade-optimizer
@@ -24,13 +25,13 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Items
 
-- [ ] Find which state makes the standard-Blade render lose the JSON-LD blocks (a singleton collector, scoped
+- [x] Find which state makes the standard-Blade render lose the JSON-LD blocks (a singleton collector, scoped
       instances, view factory sections or stacks, or the order of `disable()` and `flushState()`).
-- [ ] Make each render start from clean request state: call `Kernel::terminate()` after each request, reset scoped
+- [x] Make each render start from clean request state: call `Kernel::terminate()` after each request, reset scoped
       instances (`app()->forgetScopedInstances()`), and flush the view factory state (`flushState()`), or render each
       side in a fresh application instance.
-- [ ] Several URLs in one run give the same result for each URL as one URL in each run.
-- [ ] README: say which application state the command resets between renders, and what an application must reset
+- [x] Several URLs in one run give the same result for each URL as one URL in each run.
+- [x] README: say which application state the command resets between renders, and what an application must reset
       itself (for example its own singletons), if anything.
 
 ## Acceptance

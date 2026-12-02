@@ -58,6 +58,7 @@ final class CheckBladeParity extends Command
 
         $wasEnabled = PagePerformance::isEnabled();
         $defaultGuard = Auth::getDefaultDriver();
+        $resetter = ParityRequestResetter::captureBaseline($this->laravel);
         $results = [];
 
         try {
@@ -67,12 +68,12 @@ final class CheckBladeParity extends Command
                 PagePerformance::disable();
                 PagePerformance::flushState();
                 $this->clearViewCaches();
-                [$bladeStatus, $bladeRaw] = $this->renderUrl($path, $host, $actor, $defaultGuard);
+                [$bladeStatus, $bladeRaw] = $this->renderUrl($path, $host, $actor, $defaultGuard, $resetter);
 
                 PagePerformance::enable();
                 PagePerformance::flushState();
                 $this->clearViewCaches();
-                [$optStatus, $optRaw] = $this->renderUrl($path, $host, $actor, $defaultGuard);
+                [$optStatus, $optRaw] = $this->renderUrl($path, $host, $actor, $defaultGuard, $resetter);
 
                 $bladeNorm = self::normalizeHtml($bladeRaw, $ignoreWhitespace);
                 $optNorm = self::normalizeHtml($optRaw, $ignoreWhitespace);
@@ -212,14 +213,20 @@ final class CheckBladeParity extends Command
         /** @var ViewFactory $view */
         $view = app('view');
         $view->flushFinderCache();
+        $view->flushState();
     }
 
     /**
      * @return array{0: int, 1: string}
      */
-    private function renderUrl(string $path, ?string $host, ?Authenticatable $actor, string $defaultGuard): array
-    {
-        SessionGuardHelper::reset($defaultGuard);
+    private function renderUrl(
+        string $path,
+        ?string $host,
+        ?Authenticatable $actor,
+        string $defaultGuard,
+        ParityRequestResetter $resetter,
+    ): array {
+        $resetter->prepareRender($this->laravel, $defaultGuard);
 
         $server = $host !== null ? ['HTTP_HOST' => $host] : [];
         $request = Request::create($path, 'GET', server: $server);
@@ -228,11 +235,20 @@ final class CheckBladeParity extends Command
             SessionGuardHelper::authenticate($request, $actor);
         }
 
-        /** @var Response $response */
-        $response = resolve(Kernel::class)->handle($request);
-        $content = $response->getContent();
+        /** @var Kernel $kernel */
+        $kernel = resolve(Kernel::class);
+        $response = null;
 
-        return [$response->getStatusCode(), is_string($content) ? $content : ''];
+        try {
+            /** @var Response $response */
+            $response = $kernel->handle($request);
+            $status = $response->getStatusCode();
+            $content = $response->getContent();
+        } finally {
+            $resetter->afterRender($this->laravel, $kernel, $request, $response, $defaultGuard);
+        }
+
+        return [$status, is_string($content) ? $content : ''];
     }
 
     private function actor(): ?Authenticatable

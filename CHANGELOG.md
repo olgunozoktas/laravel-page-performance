@@ -11,6 +11,9 @@
   - Token-verifies direct-props components whose only `$attributes` references are `{{ $attributes }}` or `{{ $attributes->merge(['class' => 'literal']) }}` and renders directly from `$__attributes` with zero `BladeAttributeBag` object allocations (`2.02x` faster dynamic-slot cards vs `v0.8.0`).
 - **Inline 1-scalar-prop dynamic memo fast-path (`BladeMemoEmitter`):**
   - Evaluates single dynamic attributes once into `$__perfMv` and checks a type-tagged scalar key (`d1:<hash>:s:|i:|b1|b0|n`) directly in `$__perfRt->memoStore->entries` with zero array allocation or method call on hit (`3.68x` faster than `v0.8.0` on 5k dynamic memo renders), falling back to `memoFetchFor()` for `>128`-byte strings, arrays, enums, and unmemoizable values while preserving `BladeProfiler` / `TraceRecorder` telemetry.
+- **Per-render request isolation in `perf:blade-parity` (`ParityRequestResetter`, `CheckBladeParity`, `page-performance.parity_reset`):**
+  - Calls `Kernel::terminate($request, $response)` after every render (dispatching `Terminating`, running terminable middleware and `$app->terminate()`, and trimming per-request terminating callbacks), forgets `scoped()` instances, flushes `ViewFactory::flushState()` and request-added `View::share()` keys, resets `Session`, `CookieJar`, `Vite`, `Context`, and `Livewire::flushState()`, and evicts newly-resolved non-infrastructure container singletons (plus Facade caches) between passes and URLs so singleton head/JSON-LD collectors and multi-URL runs never leak state across renders.
+  - Adds optional `config('page-performance.parity_reset', [])` for boot-resolved singletons or static class state.
 
 ## 0.8.0
 
