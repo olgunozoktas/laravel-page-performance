@@ -274,6 +274,16 @@ php artisan perf:blade-parity /dashboard --json
 
 The command clears compiled views between passes, renders each URL with the optimizer OFF and ON, normalizes volatile per-request tokens (`_token`, `csrf-token`, `wire:snapshot`, `wire:id`, `nonce`), and prints the exact byte offset, line number, and excerpt of the first mismatch (exit `0` when all URLs match, `1` when any URL differs). Strict byte-for-byte comparison is the default; `--ignore-whitespace` collapses inter-tag whitespace. It refuses to run in production.
 
+**Request-state isolation between renders:** After every standard-Blade and optimized-Blade render (and between URLs in a multi-URL run), `perf:blade-parity` resets per-request state via `ParityRequestResetter`:
+
+- Runs the full HTTP termination lifecycle (`Kernel::terminate($request, $response)` — dispatching `Terminating`, calling terminable middleware, and invoking `$app->terminate()`), then trims request-added terminating callbacks back to the pre-render baseline.
+- Calls `app()->forgetScopedInstances()` (plus matching Facade caches) so all `app()->scoped(...)` services start fresh.
+- Flushes `ViewFactory::flushState()` (sections, stacks, `@once` / `@pushOnce`, component stacks, fragments, `renderCount`) and restores `View::share()` keys to their pre-render baseline.
+- Resets resolved auth guards (`SessionGuardHelper::reset()`), session drivers (`SessionManager::forgetDrivers()` and `session.store`), queued cookies (`CookieJar::flushQueuedCookies()`), `Vite::flush()` (`$preloadedAssets`), `Context::flush()`, Livewire (`app('livewire')->flushState()` when installed), and restores the baseline console `request` instance.
+- Evicts any non-infrastructure container singleton resolved for the first time during a render (plus its Facade cache), so lazy `app()->singleton(...)` collectors (such as JSON-LD / `<head>` / SEO / breadcrumb collectors) start empty on every pass and every URL.
+
+**What an application must reset itself (if applicable):** Singletons that were already resolved during `ServiceProvider::boot()` (or mutable `static` properties on application classes) are preserved by default so boot-time registries are never wiped. If your application stores per-request state in a boot-resolved singleton or static property, bind it with `app()->scoped(...)`, clear it in an `app()->terminating(...)` callback / `Terminating` listener, or register it in `config/page-performance.php` under `'parity_reset'` (accepts container abstracts to evict or `callable(Application): void` callbacks).
+
 ### Livewire snapshot property breakdown & CI regression gate (`perf:pages`)
 
 Inspect which public Livewire properties bloat each snapshot (recording **property names and byte lengths only — never values**), or gate CI builds against deterministic counters (`queries`, `duplicates`, `n_plus_one`, `html_defects`, `blade_unoptimized`, `wire_bytes`, `snapshot_bytes` — never flaky milliseconds):
