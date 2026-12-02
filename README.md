@@ -90,11 +90,11 @@ Measured across **5,000 renders** using `getrusage()` CPU time (min of 5 runs af
 | **`v0.6.0`** Dynamic pass-through fold (`autoSafeFold`) | — | — | **`14.08 ms`** | **29.4x** (`-96.6%`) | Folds dynamic `:id`, `:title`, and `$slot` at compile time (`2.9x` vs compiled) |
 | **`v0.6.0`** Static fold / auto-promoted memo | **`0.78 ms`** | **552x** (`-99.8%`) | — | — | Zero-runtime static HTML (`promoteStaticMemoToFold(true)` promotes pure static memo calls) |
 
-#### Runtime & Compiler Hot-Path Improvements (`v0.7.0` → Unreleased)
+#### Runtime & Compiler Hot-Path Improvements (`v0.7.0` → `v0.8.0`)
 
 Measured on PHP 8.4 (`opcache.enable_cli=1`, median of 7 runs after warmup, `2026-12-02`) with **100% byte-for-byte HTML parity**:
 
-| Workload | `v0.7.0` | Current | Speedup / Reduction | Key Optimization |
+| Workload | `v0.7.0` | `v0.8.0` | Speedup / Reduction | Key Optimization |
 |---|---:|---:|---:|---|
 | Paired leaf `@props` + static slot (5k) | `6.434 ms` | **`3.131 ms`** | **2.05x** (`-51.3%`) | Direct CV `@props` (no `extract()`), hoisted preamble, leaf `@aware` & `ob_start()` elision |
 | Self-closing leaf `@props` (5k) | `5.133 ms` | **`3.798 ms`** | **1.35x** (`-26.0%`) | Direct CV `@props` + hoisted `BladeRuntime::instance()` / `function_exists()` |
