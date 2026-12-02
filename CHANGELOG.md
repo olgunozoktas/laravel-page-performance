@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - **Zero-`BladeSlot` raw string-slot fast-path (`BladeEscaper::isSlotEchoOnly()`, `BladeCallEmitter`, `DirectPropsCompiler`, `BladeWrapper`, `BladeRuntime::callObserved()`):**
   - Passes default-slot HTML directly as a raw `string` when no named slots or `@aware` stack are needed, skipping both `new BladeSlot(...)` and `['slot' => ...]` array allocations on inline and buffered paired component calls (`1.37x` faster paired leaf `@props` vs `v0.9.0`: `1.510 ms` → `1.101 ms` per 5k renders, `0.22 µs`/call), while automatically wrapping strings into `BladeSlot` in non-echo-only components (`$slot->isNotEmpty()`, `$slot->attributes`, `extract()` fallback) for 100% crash-proof parity.

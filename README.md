@@ -67,22 +67,22 @@ Livewire is **optional**. Without it you get every page-level metric, the Blade 
 
 ### Which package includes what?
 
-Both packages ship the **exact same production Blade optimizer and instant-page HTML runtime** (`v0.9.0` / `v0.3.0`). Splitting lets you keep dev/CI profiling tools out of production `vendor/`:
+Both packages ship the **exact same production Blade optimizer and instant-page HTML runtime** (`v0.10.0` / `v0.4.0`). Splitting lets you keep dev/CI profiling tools out of production `vendor/`:
 
 | Capability | `laravel-page-performance` | `laravel-blade-optimizer` |
 |---|:---:|:---:|
 | Direct CV `@props` compiler (no `extract()`), preamble hoisting, single-echo slot `ob_start()` elision | **Yes** | **Yes** |
-| Fast `EncodedHtmlEscaper`, lazy-attribute `BladeSlot`, zero-Bag `renderWithClass()`/`renderRaw()`, inline 1-prop scalar memo | **Yes** | **Yes** |
-| Compile-time static memo keys, `memoFetchFor()`, Octane `persistentMemo()`, static `memo` → `fold` promotion | **Yes** | **Yes** |
+| Fast `EncodedHtmlEscaper`, zero-`BladeSlot` string slots, multi-key bagless `BladeAttributeRenderer`, inline 1-prop scalar memo | **Yes** | **Yes** |
+| `View::share()` parity in `BladeWrapper` fallback, compile-time static memo keys, `memoFetchFor()`, Octane `persistentMemo()` | **Yes** | **Yes** |
 | Dynamic pass-through folding (`autoSafeFold`), `@unblaze`, `FoldManifest`, collection-free `BladeAttributeBag` | **Yes** | **Yes** |
 | Single-file OPcache bundle (`perf:blade:warm` / `blade:warm`) & non-recursive stack elision | **Yes** | **Yes** |
 | Compile-time HTML compaction (`BladeWhitespaceCompactor`), `DeduplicateSvgIcons`, `AddPerformanceHints`, Speculation Rules | **Yes** | **Yes** |
-| `perf:pages`, `perf:requests`, `perf:blade-parity` (full request isolation), `perf:blade-plan`, 22-rule PHP/Rust `perf:audit` | **Yes** | — (`require-dev`) |
+| `perf:pages` / `perf:requests` (`--queries` SQL bottlenecks), `perf:benchmark`, `perf:blade-parity`, `perf:blade-plan`, 22-rule PHP/Rust `perf:audit` | **Yes** | — (`require-dev`) |
 | Unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`) & `ExternalBladeBridge` | **Yes** | — (`BladeTracer` hook) |
 
-## Performance: Previous Versions vs Now (`v0.2.0` → `v0.9.0`)
+## Performance: Previous Versions vs Now (`v0.2.0` → `v0.10.0`)
 
-Every release from `v0.2.0` (stock Laravel Blade baseline) through `v0.6.0` was benchmarked in isolation from its git tag on the same machine (`PHP 8.4.28`, `opcache.enable_cli=1`, Apple Silicon, `2026-12-01`), followed by head-to-head hot-path benchmarks for `v0.7.0` (`2026-12-01`), `v0.8.0` (`2026-12-02`), and `v0.9.0` (`2026-12-02`) with **100% byte-for-byte HTML parity** across all rendering modes.
+Every release from `v0.2.0` (stock Laravel Blade baseline) through `v0.6.0` was benchmarked in isolation from its git tag on the same machine (`PHP 8.4.28`, `opcache.enable_cli=1`, Apple Silicon, `2026-12-01`), followed by head-to-head hot-path benchmarks for `v0.7.0` (`2026-12-01`), `v0.8.0` (`2026-12-02`), `v0.9.0` (`2026-12-02`), and `v0.10.0` (`2026-12-02`) with **100% byte-for-byte HTML parity** across all rendering modes.
 
 ### 1. Blade Component Rendering Speed
 
@@ -131,15 +131,16 @@ Measured head-to-head on the same machine (`PHP 8.4`, `opcache.enable_cli=1`, `g
 | Paired card `@props` + `merge()` + `{{ $slot }}` (`668,890 B`) | `25.426 ms` | **`12.580 ms`** | **2.02x** (`-50.5%`) | Zero-Bag `BladeAttributeBag::renderWithClass()`, `BladeSlot`, `EncodedHtmlEscaper` |
 | Memoized dynamic 1-prop (10 keys, `217,999 B`) | `5.244 ms` | **`1.424 ms`** | **3.68x** (`-72.8%`) | `BladeMemoEmitter` inline type-safe scalar fast-path (0 array alloc on hit) |
 
-#### Zero-`BladeSlot` String Slots & Multi-Key Bagless `merge([...])` (`v0.9.0` → Unreleased)
+#### Zero-`BladeSlot` String Slots, Multi-Key Bagless `merge([...])`, & Report Pipeline (`v0.9.0` → `v0.10.0`)
 
-Measured head-to-head on the same machine (`PHP 8.4`, `opcache.enable_cli=1`, `getrusage()` CPU ms, median of 9 runs after warmup, `2026-12-02`) with **100% byte-for-byte HTML parity**:
+Measured head-to-head on the same machine (`PHP 8.4`, `opcache.enable_cli=1`, `getrusage()` CPU ms, median of 7–9 runs after warmup, `2026-12-02`) with **100% byte-for-byte SHA-256 parity**:
 
-| Workload (5,000 renders) | `v0.9.0` CPU | Current CPU | Speedup | Key Optimization |
+| Workload | `v0.9.0` CPU | `v0.10.0` CPU | Speedup | Key Optimization |
 |---|---:|---:|---:|---|
-| Paired leaf `@props` + static slot (`175,000 B`) | `1.510 ms` | **`1.101 ms`** | **1.37x** (`-27.1%`) | Zero-`BladeSlot` raw string-slot fast-path (`0.22 µs`/call, zero slot/array alloc) |
-| Paired card `@props` + single-key class merge (`442,780 B`) | `5.078 ms` | **`4.866 ms`** | **1.04x** (`-4.2%`) | Zero-`BladeSlot` raw string-slot on dynamic-slot cards |
-| Paired button `@props` + multi-key `merge(3 keys)` (`503,890 B`) | `10.010 ms` | **`7.645 ms`** | **1.31x** (`-23.6%`) | `BladeAttributeRenderer::renderMerged()` + compile-time clean-default fast-path |
+| Paired leaf `@props` + static slot (5k, `175,000 B`) | `1.510 ms` | **`1.101 ms`** | **1.37x** (`-27.1%`) | Zero-`BladeSlot` raw string-slot fast-path (`0.22 µs`/call, zero slot/array alloc) |
+| Paired card `@props` + single-key class merge (5k, `442,780 B`) | `5.078 ms` | **`4.866 ms`** | **1.04x** (`-4.2%`) | Zero-`BladeSlot` raw string-slot on dynamic-slot cards |
+| Paired button `@props` + multi-key `merge(3 keys)` (5k, `503,890 B`) | `10.010 ms` | **`7.645 ms`** | **1.31x** (`-23.6%`) | `BladeAttributeRenderer::renderMerged()` + compile-time clean-default fast-path |
+| `PageReport` extraction & grouping (30 pages × 50) | `749.411 ms` | **`62.0–76.3 ms`** | **9.8x–12.1x** (`-90%`) | `FindingCollector` + single-pass Schwartzian sorting + cached diagnoses |
 
 ### 2. Static Code Audit (`perf:audit`) & Blade Advisor (`perf:blade-plan`)
 
@@ -197,25 +198,28 @@ Measured on the same machine (`PHP 8.4`, Apple Silicon, median of 5–7 runs aft
 
 ### 4. Version-by-Version Capability Matrix
 
-| Capability | `v0.2.0` | `v0.3.0` | `v0.4.0` | `v0.5.0` | `v0.6.0` | `v0.7.0` | `v0.8.0` | `v0.9.0` |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| `perf:pages` & `perf:requests` deterministic profiler | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| SEO & Core Web Vitals `HtmlAuditor` + Speculation Rules / Early Hints | — | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Blade compiler (`compile`, `memo`, static `fold`, `@perf`/`@blaze`/`@unblaze`) | — | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
-| Zero-buffer static wrapper, leaf fast-path & whitespace compaction | — | — | Yes | Yes | Yes | Yes | Yes | Yes |
-| Dynamic pass-through folding (`autoSafeFold`), `FoldManifest`, `BladeAttributeBag` | — | — | — | Yes | Yes | Yes | Yes | Yes |
-| Unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`) | — | — | — | Yes | Yes | Yes | Yes | Yes |
-| Single-file OPcache bundle (`perf:blade:warm`) & non-recursive stack elision | — | — | — | — | Yes | Yes | Yes | Yes |
-| Static `memo` → `fold` promotion & Octane locale-isolated persistent memo | — | — | — | — | Yes | Yes | Yes | Yes |
-| Reusable inline SVG sprite deduplication (`DeduplicateSvgIcons`) | — | — | — | — | Yes | Yes | Yes | Yes |
-| Static `perf:audit` rules (100% PHP & Rust parity) | `0` | `16` | `16` | `16` | `22` | `22` | `22` | **`22`** |
-| Rust acceleration (`perf-audit` binary + `--plan` + `--changed` + release binaries) | — | `v0.1.0` | `v0.1.0` | `v0.1.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | **`v0.2.0`** |
-| Livewire `--snapshot-breakdown` & CI `--save-baseline` / `--compare` gate | — | — | — | — | Yes | Yes | Yes | Yes |
-| Strict `perf:blade-parity` CLI, session guard isolation & `ExternalBladeBridge` | — | — | — | — | — | Yes | Yes | **Yes** |
-| Direct CV `@props` (no `extract()`), preamble hoisting & single-echo slot elision | — | — | — | — | — | — | Yes | **Yes** |
-| Compile-time static memo keys (`10x`), PCRE2 trie HTML compactor & cached `Link` hints | — | — | — | — | — | — | Yes | **Yes** |
-| `EncodedHtmlEscaper`, lazy `BladeSlot`, zero-Bag `renderWithClass()`, inline 1-prop dynamic memo | — | — | — | — | — | — | — | **Yes** |
-| Per-render `ParityRequestResetter` isolation in `perf:blade-parity` + `parity_reset` hook | — | — | — | — | — | — | — | **Yes** |
+| Capability | `v0.2.0` | `v0.3.0` | `v0.4.0` | `v0.5.0` | `v0.6.0` | `v0.7.0` | `v0.8.0` | `v0.9.0` | `v0.10.0` |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| `perf:pages` & `perf:requests` deterministic profiler | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| SEO & Core Web Vitals `HtmlAuditor` + Speculation Rules / Early Hints | — | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Blade compiler (`compile`, `memo`, static `fold`, `@perf`/`@blaze`/`@unblaze`) | — | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Zero-buffer static wrapper, leaf fast-path & whitespace compaction | — | — | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Dynamic pass-through folding (`autoSafeFold`), `FoldManifest`, `BladeAttributeBag` | — | — | — | Yes | Yes | Yes | Yes | Yes | Yes |
+| Unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`) | — | — | — | Yes | Yes | Yes | Yes | Yes | Yes |
+| Single-file OPcache bundle (`perf:blade:warm`) & non-recursive stack elision | — | — | — | — | Yes | Yes | Yes | Yes | Yes |
+| Static `memo` → `fold` promotion & Octane locale-isolated persistent memo | — | — | — | — | Yes | Yes | Yes | Yes | Yes |
+| Reusable inline SVG sprite deduplication (`DeduplicateSvgIcons`) | — | — | — | — | Yes | Yes | Yes | Yes | Yes |
+| Static `perf:audit` rules (100% PHP & Rust parity) | `0` | `16` | `16` | `16` | `22` | `22` | `22` | `22` | **`22`** |
+| Rust acceleration (`perf-audit` binary + `--plan` + `--changed` + release binaries) | — | `v0.1.0` | `v0.1.0` | `v0.1.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | **`v0.2.0`** |
+| Livewire `--snapshot-breakdown` & CI `--save-baseline` / `--compare` gate | — | — | — | — | Yes | Yes | Yes | Yes | Yes |
+| Strict `perf:blade-parity` CLI, session guard isolation & `ExternalBladeBridge` | — | — | — | — | — | Yes | Yes | Yes | **Yes** |
+| Direct CV `@props` (no `extract()`), preamble hoisting & single-echo slot elision | — | — | — | — | — | — | Yes | Yes | **Yes** |
+| Compile-time static memo keys (`10x`), PCRE2 trie HTML compactor & cached `Link` hints | — | — | — | — | — | — | Yes | Yes | **Yes** |
+| `EncodedHtmlEscaper`, lazy `BladeSlot`, zero-Bag `renderWithClass()`, inline 1-prop dynamic memo | — | — | — | — | — | — | — | Yes | **Yes** |
+| Per-render `ParityRequestResetter` isolation in `perf:blade-parity` + `parity_reset` hook | — | — | — | — | — | — | — | Yes | **Yes** |
+| Zero-`BladeSlot` string slots, multi-key bagless `merge([...])`, `View::share()` fallback parity | — | — | — | — | — | — | — | — | **Yes** |
+| Deep SQL bottleneck profiling (`--queries`, `--slow-query-ms`, SQL flags, `TraceRecorder` SQL table) | — | — | — | — | — | — | — | — | **Yes** |
+| Extensible `perf:benchmark` architecture (`--save`/`--compare`/Markdown) & `FindingCollector`/`HtmlCheck` | — | — | — | — | — | — | — | — | **Yes** |
 
 ## Built-in Blade component optimizer
 
