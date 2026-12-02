@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fast `EncodedHtmlEscaper` in `FoldPlaceholderEngine` (`FoldPlaceholderEngine`, `BladeFolder`, `BladeCompiler`, `PagePerformanceServiceProvider`, `#53`):**
+  - Emits `BladeEscaper::callablePhp()` (`EncodedHtmlEscaper::escape()` on Laravel 13+, `BladeEscaper::escape()` on Laravel 12) for dynamically folded bound props and bound pass-through attributes whenever standard Blade echo format is active (falling back cleanly to custom `Blade::setEchoFormat()` otherwise), eliminating per-prop `e()` / `EncodedHtmlString` closure allocations (`1.29×` / `-22.3%` faster `blade.fold-dynamic-passthrough` with 100% byte-for-byte parity).
+  - Also hardens dynamic folding parity by preserving `@props` default fallbacks (`((expr) ?? (default))`) when a runtime bound prop evaluates to `null`, moving inter-attribute whitespace inside conditional `[PERF_ATTR:...]` guards so `null`/`false` attributes leave zero dangling spaces, and guarding `View::composer('*')` fold invalidation with `is_file($path)` for temporary `Blade::render(..., deleteCachedView: true)` views.
 - **Third-party custom Blade directive fold safety (`FoldSafetyChecker`, `BladeFolder`, `BladeCompiler`):**
   - Automatically refuses to compile-time fold components containing registered third-party `Blade::directive()` calls outside `@unblaze` (preventing per-request CSP nonces, signed component tokens, or external runtime mounts from being frozen into static HTML) and preserves `@aware` stack safety when custom directives appear inside component slots.
 

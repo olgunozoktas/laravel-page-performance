@@ -99,12 +99,19 @@ final class FoldPlaceholderEngine
      * Restore attribute markers, PHP-block placeholders, HTML placeholders, and
      * slot placeholders in the folded output, optionally wrapping with `@aware`
      * stack macros when a slot descendant uses `@aware`.
+     *
+     * @param  array<string, array{hasDefault: bool, defaultPhp: string}>  $props
      */
-    public function restore(string $html, ComponentTag $tag, bool $hasAwareDescendants = false): string
-    {
-        $output = $this->processAttributeMarkers($html);
+    public function restore(
+        string $html,
+        ComponentTag $tag,
+        bool $hasAwareDescendants = false,
+        bool $standardEcho = true,
+        array $props = [],
+    ): string {
+        $output = $this->processAttributeMarkers($html, $standardEcho);
         $output = $this->restorePhpBlockPlaceholders($output);
-        $output = $this->restoreHtmlPlaceholders($output);
+        $output = $this->restoreHtmlPlaceholders($output, $standardEcho, $props);
         $output = $this->restoreSlotPlaceholders($output);
 
         if ($hasAwareDescendants && $tag->attributes !== []) {
@@ -161,17 +168,20 @@ final class FoldPlaceholderEngine
      * Convert `[PERF_ATTR:placeholder:name]` markers emitted by {@see BladeAttributeBag}
      * into conditional boolean/null-safe PHP (for bound attributes) or interpolated HTML.
      */
-    private function processAttributeMarkers(string $html): string
+    private function processAttributeMarkers(string $html, bool $standardEcho): string
     {
         if (! str_contains($html, '[PERF_ATTR:')) {
             return $html;
         }
 
+        $escaper = $standardEcho ? BladeEscaper::callablePhp() : 'e';
+
         return preg_replace_callback(
-            '/\[PERF_ATTR:(__PERF_FOLD_(?:PROP|ATTR)_\d+__):([^\]]+)\]/',
-            function (array $matches): string {
-                $token = $matches[1];
-                $name = $matches[2];
+            '/(?|(?<="|])( )|())\[PERF_ATTR:(__PERF_FOLD_(?:PROP|ATTR)_\d+__):([^\]]+)\]/',
+            function (array $matches) use ($escaper): string {
+                $lead = $matches[1];
+                $token = $matches[2];
+                $name = $matches[3];
                 $attr = $this->attributesByPlaceholder[$token] ?? null;
 
                 if ($attr === null) {
@@ -184,14 +194,16 @@ final class FoldPlaceholderEngine
                         : var_export($name, true);
 
                     return sprintf(
-                        '<?php if (($__perfAttr = %s) !== false && $__perfAttr !== null): ?>%s="<?php echo e($__perfAttr === true ? %s : $__perfAttr); ?>"<?php endif; unset($__perfAttr); ?>',
+                        '<?php if (($__perfAttr = %s) !== false && $__perfAttr !== null): ?>%s%s="<?php echo %s($__perfAttr === true ? %s : $__perfAttr); ?>"<?php endif; unset($__perfAttr); ?>',
                         $attr['value'],
+                        $lead,
                         $name,
+                        $escaper,
                         $boolValue,
                     );
                 }
 
-                return $name.'="'.$attr['value'].'"';
+                return $lead.$name.'="'.$attr['value'].'"';
             },
             $html,
         ) ?? $html;
@@ -238,21 +250,39 @@ final class FoldPlaceholderEngine
     /**
      * Replace remaining attribute placeholders in HTML context with Blade echos
      * or their original interpolated attribute values.
+     *
+     * @param  array<string, array{hasDefault: bool, defaultPhp: string}>  $props
      */
-    private function restoreHtmlPlaceholders(string $html): string
+    private function restoreHtmlPlaceholders(string $html, bool $standardEcho, array $props = []): string
     {
         if ($this->attributesByPlaceholder === []) {
             return $html;
         }
+
+        // Reuse the BladeEscaper strategy callable when standard Blade echo format is active
+        // so dynamically folded bound props bypass Laravel 13's per-echo e() overhead.
+        $escaper = $standardEcho ? BladeEscaper::callablePhp() : null;
 
         foreach ($this->attributesByPlaceholder as $token => $attr) {
             if (! str_contains($html, $token)) {
                 continue;
             }
 
-            $replacement = ($attr['bound'] || $attr['short'])
-                ? '{{ '.$attr['value'].' }}'
-                : $attr['value'];
+            if ($attr['bound'] || $attr['short']) {
+                $expr = trim($attr['value']);
+                $propName = Str::camel($attr['name']);
+                $propMeta = str_starts_with($token, self::PROP_PREFIX) ? ($props[$propName] ?? null) : null;
+
+                if ($propMeta !== null && $propMeta['hasDefault'] && strtolower(trim($propMeta['defaultPhp'])) !== 'null') {
+                    $expr = '(('.$expr.') ?? ('.$propMeta['defaultPhp'].'))';
+                }
+
+                $replacement = $escaper !== null
+                    ? '<?php echo '.$escaper.'('.$expr.'); ?>'
+                    : '{{ '.$expr.' }}';
+            } else {
+                $replacement = $attr['value'];
+            }
 
             $html = str_replace($token, $replacement, $html);
         }

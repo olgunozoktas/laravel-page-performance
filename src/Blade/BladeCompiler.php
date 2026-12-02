@@ -248,6 +248,7 @@ final class BladeCompiler
                 safe: $strategy['safe'],
                 unsafe: $strategy['unsafe'],
                 hasAwareDescendants: $hasAwareDescendants,
+                standardEcho: $standardEcho,
             );
 
             if ($folded !== null) {
