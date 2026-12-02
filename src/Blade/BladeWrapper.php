@@ -108,15 +108,24 @@ final class BladeWrapper
             needsPropKeys: $needsPropKeys,
             needsLaravelSlots: $needsLaravelSlots,
         );
+        $standardEcho = $this->blade->compileString('{{ $__x }}') === '<?php echo e($__x); ?>';
 
         if ($useDirectProps) {
+            $baglessBody = ($needsAttributes && $standardEcho)
+                ? BladeEscaper::tryEliminateAttributeBag($compiledBody)
+                : null;
+
+            if ($baglessBody !== null) {
+                $compiledBody = $baglessBody;
+            }
+
             if ($needsAttributes) {
                 $out .= $this->compileBoundSanitizationPhp($parsed->props);
             }
             $out .= "if (isset(\$__attributes['attributes'])) { \$__attributes = \$__perfBlade->mergeAttributes(\$__attributes); }\n";
             $out .= DirectPropsCompiler::emit($parsed, $needsAttributes, $needsSlot);
 
-            if ($needsAttributes) {
+            if ($needsAttributes && $baglessBody === null) {
                 $out .= "\$attributes = new \\Olgun\\PagePerformance\\Blade\\BladeAttributeBag(\$__attributes);\n";
             }
 
@@ -138,7 +147,7 @@ final class BladeWrapper
             }
 
             if ($needsSlot) {
-                $out .= "\$__slots['slot'] ??= new \\Illuminate\\View\\ComponentSlot('');\n";
+                $out .= "\$__slots['slot'] ??= new \\Olgun\\PagePerformance\\Blade\\BladeSlot('');\n";
             }
 
             if ($needsLaravelSlots) {
@@ -161,6 +170,13 @@ final class BladeWrapper
                 ? "unset(\$__data, \$__attributes, \$__slots, \$__boundKeys, \$__propKeys);\n"
                 : "unset(\$__data, \$__attributes, \$__slots, \$__boundKeys);\n";
         }
+
+        $canDirectSlotHtml = $useDirectProps
+            && $needsSlot
+            && ! isset($parsed->props['slot'])
+            && ! isset($parsed->aware['slot'])
+            && preg_match('/\$slot\s*=/', $compiledBody) !== 1;
+        $compiledBody = BladeEscaper::rewriteCompiledBody($compiledBody, $canDirectSlotHtml, $standardEcho);
 
         if ($folding) {
             $trimmedBody = self::stripLeadingNoopPhpAndWhitespace($compiledBody);

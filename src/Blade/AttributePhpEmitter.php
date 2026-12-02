@@ -131,7 +131,7 @@ final readonly class AttributePhpEmitter
         foreach ($parts as $part) {
             if (str_starts_with($part, '{{') && str_ends_with($part, '}}')) {
                 $inner = trim(substr($part, 2, -2));
-                $exprs[] = 'e('.$inner.')';
+                $exprs[] = BladeEscaper::callablePhp().'('.$inner.')';
             } elseif (str_starts_with($part, '{!!') && str_ends_with($part, '!!}')) {
                 $inner = trim(substr($part, 3, -3));
                 $exprs[] = '(string) ('.$inner.')';

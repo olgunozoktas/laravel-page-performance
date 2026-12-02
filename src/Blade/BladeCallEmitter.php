@@ -57,45 +57,7 @@ final readonly class BladeCallEmitter
         bool $hoisted = false,
         bool $standardEcho = false,
     ): string {
-        $boundKeysPhp = AttributePhpEmitter::boundKeysPhp($tag->attributes);
-        $slotFingerprint = ($tag->selfClosing ? '' : hash('xxh128', $tag->defaultSlot.'|'.serialize($tag->namedSlots)))
-            .($boundKeysPhp !== '[]' ? '|b:'.hash('xxh128', $boundKeysPhp) : '');
-        $nameExport = var_export($tag->name, true);
-        $pathExport = var_export($path, true);
-        $persistArg = $persistent ? ', true' : '';
-        $rtInit = $hoisted ? '' : '$__perfRt ??= \\Olgun\\PagePerformance\\Blade\\BladeRuntime::instance(); ';
-
-        // Compile-time static memo key fast-path (zero memoKey() & zero attr array allocation on hit).
-        if (! $persistent && $tag->hasOnlyStaticInputs()) {
-            $staticKey = 's:'.hash('xxh128', $tag->name.'|'.serialize($tag->attributes).'|'.$slotFingerprint);
-            $keyExport = var_export($staticKey, true);
-            $innerCall = self::emitFunctionCall($tag, $path, 'memoized', $needsAwareStack, $usesThis, $isNestedSelf, $fn, null, $boundKeysPhp, $hoisted, $standardEcho);
-
-            return implode('', [
-                '<?php '.$rtInit,
-                sprintf('if (! $__perfRt->observing && isset($__perfRt->memoStore->entries[%s])): echo $__perfRt->memoStore->entries[%s]; ', $keyExport, $keyExport),
-                sprintf('elseif (($__perfMemoHit = $__perfRt->memoFetch(%s, %s, %s)) !== null): echo $__perfMemoHit; ', $keyExport, $nameExport, $pathExport),
-                'else: ob_start(); ?>',
-                $innerCall,
-                sprintf('<?php $__perfMemoHtml = (string) ob_get_clean(); $__perfRt->memoPut(%s, $__perfMemoHtml); echo $__perfMemoHtml; endif; ?>', $keyExport),
-            ]);
-        }
-
-        $attrPhp = AttributePhpEmitter::compile($tag->attributes);
-        $innerCall = self::emitFunctionCall($tag, $path, 'memoized', $needsAwareStack, $usesThis, $isNestedSelf, $fn, '$__perfMemoAttrs', $boundKeysPhp, $hoisted, $standardEcho);
-        $slotFpExport = var_export($slotFingerprint, true);
-
-        return implode('', [
-            '<?php '.$rtInit,
-            sprintf('$__perfMemoAttrs = %s; ', $attrPhp),
-            sprintf('$__perfMemoHit = $__perfRt->memoFetchFor(%s, $__perfMemoAttrs, %s, %s, $__perfMemoKey%s); ', $nameExport, $slotFpExport, $pathExport, $persistArg),
-            'if ($__perfMemoHit !== null): echo $__perfMemoHit; ',
-            'else: ob_start(); ?>',
-            $innerCall,
-            '<?php $__perfMemoHtml = (string) ob_get_clean(); ',
-            sprintf('if ($__perfMemoKey !== null) { $__perfRt->memoPut($__perfMemoKey, $__perfMemoHtml%s); } ', $persistArg),
-            'echo $__perfMemoHtml; endif; ?>',
-        ]);
+        return BladeMemoEmitter::emit($tag, $path, $fn, $needsAwareStack, $usesThis, $persistent, $isNestedSelf, $hoisted, $standardEcho);
     }
 
     public static function emitFunctionCall(
@@ -205,10 +167,10 @@ final readonly class BladeCallEmitter
             $inlineExpr = self::inlineSlotContentExpr($slotData['body'], $standardEcho);
 
             if ($inlineExpr !== null) {
-                $parts[] = sprintf('<?php %s[%s] = new \\Illuminate\\View\\ComponentSlot(%s, %s); ?>', $slotsVar, var_export($slotName, true), $inlineExpr, $slotAttrPhp);
+                $parts[] = sprintf('<?php %s[%s] = new \\Olgun\\PagePerformance\\Blade\\BladeSlot(%s, %s); ?>', $slotsVar, var_export($slotName, true), $inlineExpr, $slotAttrPhp);
             } else {
                 $parts[] = '<?php ob_start(); ?>'.$slotData['body'].sprintf(
-                    '<?php %s[%s] = new \\Illuminate\\View\\ComponentSlot(trim((string) ob_get_clean()), %s); ?>',
+                    '<?php %s[%s] = new \\Olgun\\PagePerformance\\Blade\\BladeSlot(trim((string) ob_get_clean()), %s); ?>',
                     $slotsVar,
                     var_export($slotName, true),
                     $slotAttrPhp,
@@ -220,10 +182,10 @@ final readonly class BladeCallEmitter
             $inlineDefault = self::inlineSlotContentExpr($tag->defaultSlot, $standardEcho);
 
             if ($inlineDefault !== null) {
-                $parts[] = sprintf('<?php %s[\'slot\'] = new \\Illuminate\\View\\ComponentSlot(%s); ', $slotsVar, $inlineDefault);
+                $parts[] = sprintf('<?php %s[\'slot\'] = new \\Olgun\\PagePerformance\\Blade\\BladeSlot(%s); ', $slotsVar, $inlineDefault);
             } else {
                 $parts[] = '<?php ob_start(); ?>'.$tag->defaultSlot.sprintf(
-                    '<?php %s[\'slot\'] = new \\Illuminate\\View\\ComponentSlot(trim((string) ob_get_clean())); ',
+                    '<?php %s[\'slot\'] = new \\Olgun\\PagePerformance\\Blade\\BladeSlot(trim((string) ob_get_clean())); ',
                     $slotsVar,
                 );
             }
@@ -305,7 +267,7 @@ final readonly class BladeCallEmitter
                 && ! str_contains($expr, '#')
                 && ! str_contains($expr, ';')
             ) {
-                return 'trim(e('.$expr.'))';
+                return 'trim('.BladeEscaper::callablePhp().'('.$expr.'))';
             }
         }
 
@@ -348,7 +310,7 @@ final readonly class BladeCallEmitter
             $slotAttrPhp = AttributePhpEmitter::compile($slotData['attributes'], escapeBound: true);
             $contentExpr = self::inlineSlotContentExpr($slotData['body'], $standardEcho) ?? "''";
             $entries[] = sprintf(
-                '%s => new \\Illuminate\\View\\ComponentSlot(%s, %s)',
+                '%s => new \\Olgun\\PagePerformance\\Blade\\BladeSlot(%s, %s)',
                 var_export($slotName, true),
                 $contentExpr,
                 $slotAttrPhp,
@@ -357,7 +319,7 @@ final readonly class BladeCallEmitter
 
         if (! isset($tag->namedSlots['slot'])) {
             $contentExpr = self::inlineSlotContentExpr($tag->defaultSlot, $standardEcho) ?? "''";
-            $entries[] = sprintf("'slot' => new \\Illuminate\\View\\ComponentSlot(%s)", $contentExpr);
+            $entries[] = sprintf("'slot' => new \\Olgun\\PagePerformance\\Blade\\BladeSlot(%s)", $contentExpr);
         }
 
         return '['.implode(', ', $entries).']';
