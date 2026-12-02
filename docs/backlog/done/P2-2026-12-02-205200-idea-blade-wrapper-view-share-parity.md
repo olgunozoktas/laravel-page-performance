@@ -1,9 +1,11 @@
 # Extract `View::share()` data in compiled `BladeWrapper` fallback for stock Blade parity
 
 GitHub Issue: [#43](https://github.com/olgunozoktas/laravel-page-performance/issues/43)
+Done: 2026-12-02 (UTC) — extracted `$__env->getShared()` in `BladeWrapper`'s `extract()` fallback branch (with stock Laravel precedence `caller > View::share() > @props default`, preserving `$app`/`$errors` guards and zero overhead on `DirectPropsCompiler`), mirrored to `laravel-blade-optimizer`, and verified with `ViewShareMultiMergeAndStringSlotTest` and an isolated `proof-copy` mutation check.
 Created: 2026-12-02 (UTC)
 Priority: **P2**
-Tags: idea, back-end
+Tags: idea, go, back-end
+Approved: 2026-12-02 (UTC) — "do all remaining optimizations too"
 Group: Blade optimizer
 Need: measured 2026-12-02 20:40+03:00 via `perf:blade-parity /iso-multi-blog --json` during `BladeParityIsolationTest` development — an anonymous Blade layout component (`<x-iso::shell>`) reading a `View::share('sharedSection', 'blog')` variable returned `equal: false` (offset 236, line 5: stock Blade rendered `data-section="blog"`, while compiled `BladeWrapper` rendered `data-section="none"`).
 Status legend: `- [ ]` = to do, `- [x]` = implemented
@@ -16,9 +18,9 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Items
 
-- [ ] In `BladeWrapper::wrap()` (`extract()` fallback branch only), extract `$__env->getShared()` with `EXTR_SKIP` after `$__slots` and `$__data` (ensuring `$__env` is resolved when the fallback branch runs, and preserving component props, slots, and `$app`/`$errors` shadowing rules).
-- [ ] Mirror the same change in `olgunozoktas/laravel-blade-optimizer`.
-- [ ] Add parity tests covering `View::share()` read inside an anonymous component (both when shadowed by a `@props` variable and when read directly), and mutation-prove the guard.
+- [x] In `BladeWrapper::wrap()` (`extract()` fallback branch only), extract `$__env->getShared()` with `EXTR_SKIP` after `$__slots` and `$__data` (ensuring `$__env` is resolved when the fallback branch runs, and preserving component props, slots, and `$app`/`$errors` shadowing rules).
+- [x] Mirror the same change in `olgunozoktas/laravel-blade-optimizer`.
+- [x] Add parity tests covering `View::share()` read inside an anonymous component (both when shadowed by a `@props` variable and when read directly), and mutation-prove the guard.
 
 ## Acceptance
 

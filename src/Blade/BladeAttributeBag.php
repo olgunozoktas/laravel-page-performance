@@ -239,82 +239,30 @@ final class BladeAttributeBag extends ComponentAttributeBag
      */
     public static function renderRaw(array $attributes): string
     {
-        $out = '';
-
-        foreach ($attributes as $key => $value) {
-            if ($value === false || $value === null) {
-                continue;
-            }
-
-            $keyStr = (string) $key;
-
-            if ($value === true) {
-                $value = ($keyStr === 'x-data' || str_starts_with($keyStr, 'wire:')) ? '' : $keyStr;
-            }
-
-            if (is_string($value) && str_starts_with($value, '__PERF_FOLD_') && FoldPlaceholderEngine::isPlaceholder($value)) {
-                $out .= ($out === '' ? '' : ' ').'[PERF_ATTR:'.$value.':'.$keyStr.']';
-
-                continue;
-            }
-
-            $str = is_string($value) ? $value : (is_scalar($value) || $value instanceof \Stringable ? (string) $value : '');
-            $trimmed = trim($str);
-            $escaped = str_contains($trimmed, '"') ? str_replace('"', '\\"', $trimmed) : $trimmed;
-            $out .= ($out === '' ? '' : ' ').$keyStr.'="'.$escaped.'"';
-        }
-
-        return $out;
+        return BladeAttributeRenderer::renderRaw($attributes);
     }
 
     /**
      * Render `$attributes->merge(['class' => $defaultClass])` directly to an HTML
-     * attribute string with zero `BladeAttributeBag` object allocations and exact
-     * Laravel key ordering (`class` emitted first).
+     * attribute string with zero `BladeAttributeBag` object allocations.
      *
      * @param  array<array-key, mixed>  $attributes
      */
     public static function renderWithClass(array $attributes, string $defaultClass): string
     {
-        if (strpbrk($defaultClass, '&"\'<>') !== false) {
-            $defaultClass = htmlspecialchars($defaultClass, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
-        }
+        return BladeAttributeRenderer::renderWithClass($attributes, $defaultClass);
+    }
 
-        $rawExisting = $attributes['class'] ?? '';
-        $existing = is_string($rawExisting)
-            ? $rawExisting
-            : (is_scalar($rawExisting) || $rawExisting instanceof \Stringable ? (string) $rawExisting : '');
-        $mergedClass = $defaultClass === ''
-            ? $existing
-            : ($existing === '' || $existing === $defaultClass ? $defaultClass : $defaultClass.' '.$existing);
-        $trimmedClass = trim($mergedClass);
-        $escapedClass = str_contains($trimmedClass, '"') ? str_replace('"', '\\"', $trimmedClass) : $trimmedClass;
-        $out = 'class="'.$escapedClass.'"';
-
-        foreach ($attributes as $key => $value) {
-            if ($key === 'class' || $value === false || $value === null) {
-                continue;
-            }
-
-            $keyStr = (string) $key;
-
-            if ($value === true) {
-                $value = ($keyStr === 'x-data' || str_starts_with($keyStr, 'wire:')) ? '' : $keyStr;
-            }
-
-            if (is_string($value) && str_starts_with($value, '__PERF_FOLD_') && FoldPlaceholderEngine::isPlaceholder($value)) {
-                $out .= ' [PERF_ATTR:'.$value.':'.$keyStr.']';
-
-                continue;
-            }
-
-            $str = is_string($value) ? $value : (is_scalar($value) || $value instanceof \Stringable ? (string) $value : '');
-            $trimmed = trim($str);
-            $escaped = str_contains($trimmed, '"') ? str_replace('"', '\\"', $trimmed) : $trimmed;
-            $out .= ' '.$keyStr.'="'.$escaped.'"';
-        }
-
-        return $out;
+    /**
+     * Render `$attributes->merge($defaults)` directly to an HTML attribute string
+     * for static-literal defaults with zero `BladeAttributeBag` object allocations.
+     *
+     * @param  array<array-key, mixed>  $attributes
+     * @param  array<string, string|int|float|bool|null>  $defaults
+     */
+    public static function renderMerged(array $attributes, array $defaults, bool $defaultsEscaped = false): string
+    {
+        return BladeAttributeRenderer::renderMerged($attributes, $defaults, $defaultsEscaped);
     }
 
     /**

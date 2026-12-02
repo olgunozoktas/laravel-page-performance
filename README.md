@@ -131,6 +131,16 @@ Measured head-to-head on the same machine (`PHP 8.4`, `opcache.enable_cli=1`, `g
 | Paired card `@props` + `merge()` + `{{ $slot }}` (`668,890 B`) | `25.426 ms` | **`12.580 ms`** | **2.02x** (`-50.5%`) | Zero-Bag `BladeAttributeBag::renderWithClass()`, `BladeSlot`, `EncodedHtmlEscaper` |
 | Memoized dynamic 1-prop (10 keys, `217,999 B`) | `5.244 ms` | **`1.424 ms`** | **3.68x** (`-72.8%`) | `BladeMemoEmitter` inline type-safe scalar fast-path (0 array alloc on hit) |
 
+#### Zero-`BladeSlot` String Slots & Multi-Key Bagless `merge([...])` (`v0.9.0` → Unreleased)
+
+Measured head-to-head on the same machine (`PHP 8.4`, `opcache.enable_cli=1`, `getrusage()` CPU ms, median of 9 runs after warmup, `2026-12-02`) with **100% byte-for-byte HTML parity**:
+
+| Workload (5,000 renders) | `v0.9.0` CPU | Current CPU | Speedup | Key Optimization |
+|---|---:|---:|---:|---|
+| Paired leaf `@props` + static slot (`175,000 B`) | `1.510 ms` | **`1.101 ms`** | **1.37x** (`-27.1%`) | Zero-`BladeSlot` raw string-slot fast-path (`0.22 µs`/call, zero slot/array alloc) |
+| Paired card `@props` + single-key class merge (`442,780 B`) | `5.078 ms` | **`4.866 ms`** | **1.04x** (`-4.2%`) | Zero-`BladeSlot` raw string-slot on dynamic-slot cards |
+| Paired button `@props` + multi-key `merge(3 keys)` (`503,890 B`) | `10.010 ms` | **`7.645 ms`** | **1.31x** (`-23.6%`) | `BladeAttributeRenderer::renderMerged()` + compile-time clean-default fast-path |
+
 ### 2. Static Code Audit (`perf:audit`) & Blade Advisor (`perf:blade-plan`)
 
 <picture>

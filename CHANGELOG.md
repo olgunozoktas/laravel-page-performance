@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Zero-`BladeSlot` raw string-slot fast-path (`BladeEscaper::isSlotEchoOnly()`, `BladeCallEmitter`, `DirectPropsCompiler`, `BladeWrapper`, `BladeRuntime::callObserved()`):**
+  - Passes default-slot HTML directly as a raw `string` when no named slots or `@aware` stack are needed, skipping both `new BladeSlot(...)` and `['slot' => ...]` array allocations on inline and buffered paired component calls (`1.37x` faster paired leaf `@props` vs `v0.9.0`: `1.510 ms` → `1.101 ms` per 5k renders, `0.22 µs`/call), while automatically wrapping strings into `BladeSlot` in non-echo-only components (`$slot->isNotEmpty()`, `$slot->attributes`, `extract()` fallback) for 100% crash-proof parity.
+- **Multi-key bagless `$attributes->merge([...])` (`BladeAttributeRenderer::renderMerged()`):**
+  - Extracts zero-Bag attribute elimination and rendering into `BladeAttributeRenderer` and extends it to any static-literal `merge([...])` array (e.g. `merge(['type' => 'button', 'class' => 'btn', 'data-role' => 'cta', 'disabled' => false])`) with compile-time clean-default detection (`1.31x` faster paired multi-key buttons vs `v0.9.0`: `10.010 ms` → `7.645 ms` per 5k renders) and exact Laravel `ComponentAttributeBag::merge()` key order, `class`/`style` merging, and escaping.
+- **`View::share()` parity in `BladeWrapper` `extract()` fallback (`#43`):**
+  - Extracts `$__env->getShared()` in `BladeWrapper`'s fallback path with stock Laravel precedence (`caller attribute` > `View::share()` > `@props` default, preserving `$app`/`$errors` prop-shadowing guards) while keeping `DirectPropsCompiler` components at zero extra cost.
+
 ## 0.9.0
 
 - **Fast scalar HTML escaper bypassing Laravel 13 `EncodedHtmlString` + Closure allocations (`BladeEscaper`, `EncodedHtmlEscaper`, `BladeWrapper`, `BladeCallEmitter`, `AttributePhpEmitter`):**
