@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance\Trace;
 
+use Olgun\PagePerformance\QueryBottleneckAnalyzer;
+use Olgun\PagePerformance\QueryDigest;
+
 /**
  * Records hierarchical Blade component spans correlated with SQL queries,
  * duplicate queries, peak memory, and wire payload size for a single request.
@@ -33,8 +36,8 @@ final class TraceRecorder
 
     private float $sqlMs = 0.0;
 
-    /** @var array<string, int> normalized SQL => count */
-    private array $sqlFingerprints = [];
+    /** @var array<string, array{runs: int, total_ms: float, max_ms: float, flags: array<string, true>}> */
+    private array $sqlShapes = [];
 
     public function startRequest(string $url, string $method = 'GET'): void
     {
@@ -110,13 +113,33 @@ final class TraceRecorder
         ];
     }
 
-    public function recordQuery(string $sql, float $timeMs): void
+    /**
+     * @param  array<array-key, mixed>  $bindings
+     */
+    public function recordQuery(string $sql, float $timeMs, array $bindings = []): void
     {
+        $ms = max(0.0, $timeMs);
         $this->sqlCount++;
-        $this->sqlMs += max(0.0, $timeMs);
+        $this->sqlMs += $ms;
 
         $normalized = self::normalizeSql($sql);
-        $this->sqlFingerprints[$normalized] = ($this->sqlFingerprints[$normalized] ?? 0) + 1;
+        $hasLeadingWildcard = QueryBottleneckAnalyzer::hasLeadingWildcardInBindings($sql, $bindings);
+        $staticFlags = QueryBottleneckAnalyzer::sqlFlags($sql, $hasLeadingWildcard);
+
+        if (! isset($this->sqlShapes[$normalized])) {
+            $this->sqlShapes[$normalized] = ['runs' => 0, 'total_ms' => 0.0, 'max_ms' => 0.0, 'flags' => []];
+        }
+
+        $this->sqlShapes[$normalized]['runs']++;
+        $this->sqlShapes[$normalized]['total_ms'] += $ms;
+
+        if ($ms > $this->sqlShapes[$normalized]['max_ms']) {
+            $this->sqlShapes[$normalized]['max_ms'] = $ms;
+        }
+
+        foreach ($staticFlags as $flag) {
+            $this->sqlShapes[$normalized]['flags'][$flag] = true;
+        }
     }
 
     public function hasEntries(): bool
@@ -143,12 +166,16 @@ final class TraceRecorder
         $strategies = $this->countStrategies($entries);
         $renderMs = round(array_sum(array_column($components, 'self_time')), 2);
         $duplicateQueries = $this->countDuplicateQueries();
+        $slowThresholdMs = QueryBottleneckAnalyzer::configuredSlowThresholdMs();
+        $sqlQueries = QueryBottleneckAnalyzer::rankTraceShapes($this->sqlShapes, $slowThresholdMs);
         $peakMemoryMb = round(memory_get_peak_usage(true) / 1_048_576, 2);
 
         $recommendations = $this->buildRecommendations(
             components: $components,
             duplicateQueries: $duplicateQueries,
             sqlCount: $this->sqlCount,
+            sqlQueries: $sqlQueries,
+            slowThresholdMs: $slowThresholdMs,
             responseBytes: $responseBytes,
         );
 
@@ -162,6 +189,7 @@ final class TraceRecorder
             'sql_count' => $this->sqlCount,
             'sql_duplicates' => $duplicateQueries,
             'sql_ms' => round($this->sqlMs, 2),
+            'sql_queries' => $sqlQueries,
             'peak_memory_mb' => $peakMemoryMb,
             'response_bytes' => $responseBytes,
             'gzip_bytes' => $gzipBytes,
@@ -184,7 +212,7 @@ final class TraceRecorder
         $this->entries = [];
         $this->sqlCount = 0;
         $this->sqlMs = 0.0;
-        $this->sqlFingerprints = [];
+        $this->sqlShapes = [];
     }
 
     /**
@@ -253,9 +281,9 @@ final class TraceRecorder
     {
         $duplicates = 0;
 
-        foreach ($this->sqlFingerprints as $count) {
-            if ($count > 1) {
-                $duplicates += $count - 1;
+        foreach ($this->sqlShapes as $shape) {
+            if ($shape['runs'] > 1) {
+                $duplicates += $shape['runs'] - 1;
             }
         }
 
@@ -264,12 +292,15 @@ final class TraceRecorder
 
     /**
      * @param  list<array{name: string, count: int, total_ms: float, self_time: float, strategies: array<string, int>, file: ?string}>  $components
+     * @param  list<array{sql: string, runs: int, total_ms: float, max_ms: float, flags: list<string>}>  $sqlQueries
      * @return list<string>
      */
     private function buildRecommendations(
         array $components,
         int $duplicateQueries,
         int $sqlCount,
+        array $sqlQueries,
+        float $slowThresholdMs,
         int $responseBytes,
     ): array {
         $hints = [];
@@ -300,6 +331,23 @@ final class TraceRecorder
             );
         }
 
+        $slowestSql = null;
+
+        foreach ($sqlQueries as $query) {
+            if (in_array('SLOW', $query['flags'], true) && ($slowestSql === null || $query['max_ms'] > $slowestSql['max_ms'])) {
+                $slowestSql = $query;
+            }
+        }
+
+        if ($slowestSql !== null) {
+            $hints[] = sprintf(
+                'Slow SQL query detected (%s ms max, %dx >= %s ms threshold): inspect indexes or run EXPLAIN.',
+                number_format($slowestSql['max_ms'], 2),
+                $slowestSql['runs'],
+                rtrim(rtrim(number_format($slowThresholdMs, 2, '.', ''), '0'), '.'),
+            );
+        }
+
         if ($responseBytes >= 150_000) {
             $hints[] = sprintf(
                 'HTML response is %s KB raw: enable PagePerformance::optimize()->minifyWhitespace(true) and run php artisan perf:audit.',
@@ -312,7 +360,7 @@ final class TraceRecorder
 
     private static function normalizeSql(string $sql): string
     {
-        $collapsed = preg_replace('/\s+/', ' ', trim($sql)) ?? trim($sql);
+        $collapsed = QueryDigest::normalize($sql);
 
         return preg_replace("/'[^']*'|\\b\\d+\\b/", '?', $collapsed) ?? $collapsed;
     }

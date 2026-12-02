@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Olgun\PagePerformance\Console;
 
 use Illuminate\Console\Command;
+use Illuminate\Support\Str;
 use Olgun\PagePerformance\Trace\TraceStore;
 
 final class TraceShowCommand extends Command
@@ -74,6 +75,30 @@ final class TraceShowCommand extends Command
             }
 
             $this->table(['#', 'Component', 'Count', 'Strategies', 'Self Time', 'Total Time'], $rows);
+        }
+
+        /** @var list<array<string, mixed>> $sqlQueries */
+        $sqlQueries = is_array($trace['sql_queries'] ?? null) ? $trace['sql_queries'] : [];
+
+        if ($sqlQueries !== []) {
+            $sqlRows = [];
+
+            foreach (array_slice($sqlQueries, 0, $limit) as $index => $query) {
+                $rawFlags = is_array($query['flags'] ?? null) ? $query['flags'] : [];
+                $flags = array_values(array_filter($rawFlags, is_string(...)));
+                $sqlRows[] = [
+                    $index + 1,
+                    self::toInt($query['runs'] ?? 0),
+                    self::formatMs(self::toFloat($query['total_ms'] ?? 0)),
+                    self::formatMs(self::toFloat($query['max_ms'] ?? 0)),
+                    $flags === [] ? '-' : implode(', ', $flags),
+                    Str::limit(self::toString($query['sql'] ?? '-'), 90),
+                ];
+            }
+
+            $this->newLine();
+            $this->line('<fg=cyan>SQL Queries (normalized, zero bindings):</>');
+            $this->table(['#', 'Runs', 'Total', 'Max', 'Flags', 'SQL'], $sqlRows);
         }
 
         if ((bool) $this->option('tree')) {

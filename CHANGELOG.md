@@ -8,6 +8,10 @@
   - Extracts zero-Bag attribute elimination and rendering into `BladeAttributeRenderer` and extends it to any static-literal `merge([...])` array (e.g. `merge(['type' => 'button', 'class' => 'btn', 'data-role' => 'cta', 'disabled' => false])`) with compile-time clean-default detection (`1.31x` faster paired multi-key buttons vs `v0.9.0`: `10.010 ms` → `7.645 ms` per 5k renders) and exact Laravel `ComponentAttributeBag::merge()` key order, `class`/`style` merging, and escaping.
 - **`View::share()` parity in `BladeWrapper` `extract()` fallback (`#43`):**
   - Extracts `$__env->getShared()` in `BladeWrapper`'s fallback path with stock Laravel precedence (`caller attribute` > `View::share()` > `@props` default, preserving `$app`/`$errors` prop-shadowing guards) while keeping `DirectPropsCompiler` components at zero extra cost.
+- **Database query bottleneck profiling (`QueryBottleneckAnalyzer`, `QueryDigest::slowQueries()` / `topShapes()`, `perf:pages --queries`, `perf:requests --queries`, `TraceRecorder` / `perf:trace:show` / `/_perf/profiler`):**
+  - Adds `--queries` and `--slow-query-ms=` (default `page-performance.slow_query_ms = 50.0` ms, env `PAGE_PERFORMANCE_SLOW_QUERY_MS`, advisory profiling only — deterministic CI gates stay unchanged) to both `perf:pages` and `perf:requests`, printing top normalized SQL shapes ranked by cumulative time with `runs`, `total ms`, `max ms`, bottleneck flags (`SLOW`, `DUP`, `N+1`, top-level `SELECT *`, `LEADING-%`, `FUNC-IN-WHERE`, `OFFSET`, `ORDER-RAND`), and clickable `where` call sites, plus `query_breakdown` in `--json`.
+  - Guards `SELECT *` to top-level projections only (never false-positives on `count(*)` or `WHERE EXISTS (SELECT * ...)`) and checks parameterized `LIKE '%...'` bindings as a pure boolean at the capture boundary so zero raw binding values or PII ever enter digests, reports, or traces.
+  - Records top normalized `sql_queries` and slow-query recommendations inside `TraceRecorder`, renders a normalized SQL breakdown table in `perf:trace:show`, and adds a "Slowest SQL Queries" panel to `/_perf/profiler`.
 
 ## 0.9.0
 

@@ -637,16 +637,21 @@ per-session state, and only a page carrying none is worth questioning.
 ```bash
 php artisan perf:pages                     # everything
 php artisan perf:pages --only=board        # substring filter on the route name
+php artisan perf:pages --queries           # top normalized SQL shapes by total time, flags (SLOW/DUP/N+1/SELECT */LEADING-%/FUNC-IN-WHERE/OFFSET/ORDER-RAND), and call sites
+php artisan perf:pages --queries --slow-query-ms=25  # custom slow-query threshold in ms (default: page-performance.slow_query_ms = 50)
 php artisan perf:pages --repeat=9          # more iterations
 php artisan perf:pages --shuffle           # if the ranking changes, it is noise
 php artisan perf:pages --as=me@example.com # measure authenticated pages
 php artisan perf:pages --host=acme.app.test # measure subdomain-routed tenant pages
 php artisan perf:pages --no-html-audit     # skip SEO and Core Web Vitals HTML checks
 php artisan perf:pages --param=posts.show:post=hello-world  # a value for a route parameter
-php artisan perf:pages --json              # includes queries, Livewire, Blade optimizer, and HTML audit
+php artisan perf:pages --json              # includes queries, Livewire, Blade optimizer, and HTML audit (plus query_breakdown with --queries)
+php artisan perf:requests --queries        # per-request SQL bottleneck breakdown for POST/API requests
 php artisan perf:blade-parity / /dashboard # byte-for-byte HTML parity check (standard Blade vs optimizer)
 php artisan perf:audit                     # static Blade, Livewire, Alpine, and CWV code audit
 ```
+
+**Database query bottleneck breakdown (`--queries` & `/_perf/profiler`):** every `perf:pages` and `perf:requests` run already records SQL counts, total DB time, exact duplicate executions (`repeated-query`), N+1 loops (`n-plus-one`), and `db-bound` pages. Pass `--queries` (with optional `--slow-query-ms=50` or `PAGE_PERFORMANCE_SLOW_QUERY_MS`) to rank the top normalized SQL shapes by cumulative time with clickable call sites (`where`) and actionable bottleneck flags (`SLOW`, `DUP`, `N+1`, top-level `SELECT *`, `LEADING-%`, `FUNC-IN-WHERE`, deep `OFFSET`, and `ORDER-RAND`). Bindings are hashed or boolean-checked at the capture boundary so raw PII values are never stored or printed. Debug traces (`TraceRecorder`, `perf:trace:show`, and `/_perf/profiler`) record the same top normalized `sql_queries` and surface slow-query recommendations automatically.
 
 **Session guard for `--as=`:** `perf:pages` and `perf:blade-parity` write the session key using the configured session guard (`page-performance.guard`, default `'web'`, env `PAGE_PERFORMANCE_GUARD`) and call `Auth::forgetGuards()` while restoring the default guard between pages, so token-guard API routes (such as `auth:sanctum`) measured earlier in the same sweep never break later signed-in web pages. If your application uses a custom session guard (for example `'admin'`), set `'guard' => 'admin'` in `config/page-performance.php`.
 

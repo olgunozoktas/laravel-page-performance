@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance\Console;
 
+use Illuminate\Support\Str;
 use Olgun\PagePerformance\PageReport;
+use Olgun\PagePerformance\PageResult;
+use Olgun\PagePerformance\QueryBottleneckAnalyzer;
 use Olgun\PagePerformance\Support\EditorLink;
 use Symfony\Component\Console\Output\StreamOutput;
 
@@ -145,5 +148,59 @@ trait RendersPageReport
         if ($current !== -1 && $current < ini_parse_quantity($floor)) {
             ini_set('memory_limit', $floor);
         }
+    }
+
+    private function resolveSlowQueryThresholdMs(): float
+    {
+        $option = $this->option('slow-query-ms');
+
+        if (is_numeric($option)) {
+            return max(0.0, (float) $option);
+        }
+
+        return QueryBottleneckAnalyzer::configuredSlowThresholdMs();
+    }
+
+    /**
+     * Render the top normalized SQL query shapes across measured pages/requests.
+     *
+     * @param  list<PageResult>  $results
+     */
+    private function renderQueryBreakdown(array $results, float $slowThresholdMs, string $firstColumn = 'page'): void
+    {
+        $shapes = QueryBottleneckAnalyzer::flattenAcrossPages($results, $slowThresholdMs, 25);
+
+        $this->newLine();
+
+        if ($shapes === []) {
+            $this->components->info('No database queries were executed during the measured runs.');
+
+            return;
+        }
+
+        $links = EditorLink::fromConfig($this->supportsHyperlinks());
+        $rows = [];
+
+        foreach ($shapes as $shape) {
+            $rows[] = [
+                $shape['page'],
+                (string) $shape['runs'],
+                sprintf('%.2f', $shape['total_ms']),
+                sprintf('%.2f', $shape['max_ms']),
+                $shape['flags'] === [] ? '-' : implode(', ', $shape['flags']),
+                Str::limit($shape['sql'], 90),
+                $links->render($shape['location']),
+            ];
+        }
+
+        $this->components->twoColumnDetail(
+            '<options=bold>Database Query Breakdown</>',
+            sprintf(
+                'top %d normalized SQL shapes by total time (SLOW >= %s ms; zero raw bindings)',
+                count($rows),
+                rtrim(rtrim(number_format($slowThresholdMs, 2, '.', ''), '0'), '.'),
+            ),
+        );
+        $this->table([$firstColumn, 'runs', 'total ms', 'max ms', 'flags', 'sql', 'where'], $rows);
     }
 }

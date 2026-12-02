@@ -59,6 +59,13 @@ return [
     'iterations' => 5,
 
     /*
+     * Individual SQL query threshold in milliseconds used by `--queries`,
+     * `QueryDigest::slowQueries()`, and `TraceRecorder` to flag `SLOW` queries.
+     * Advisory profiling only — never part of deterministic CI budget gates.
+     */
+    'slow_query_ms' => (float) env('PAGE_PERFORMANCE_SLOW_QUERY_MS', 50.0),
+
+    /*
      * Which editor a clickable `where` link should open.
      *
      * phpstorm · idea · vscode · cursor · sublime · textmate · zed · file

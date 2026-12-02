@@ -55,7 +55,7 @@ final readonly class QueryDigest
     public const int N_PLUS_ONE_THRESHOLD = 5;
 
     /**
-     * @param  list<array{sql: string, bindings: string, ms: float, location: string|null}>  $queries
+     * @param  list<array{sql: string, bindings: string, ms: float, location: string|null, leading_wildcard: bool}>  $queries
      */
     private function __construct(private array $queries) {}
 
@@ -76,6 +76,7 @@ final readonly class QueryDigest
                 'bindings' => self::fingerprint($query['bindings']),
                 'ms' => $query['ms'],
                 'location' => $query['location'],
+                'leading_wildcard' => QueryBottleneckAnalyzer::hasLeadingWildcardBinding($rawSql, $query['bindings']),
             ];
         }
 
@@ -220,6 +221,63 @@ final readonly class QueryDigest
         usort($found, static fn (array $a, array $b): int => $b['distinct_bindings'] <=> $a['distinct_bindings']);
 
         return $found;
+    }
+
+    /**
+     * Normalized, binding-hashed query entries captured during the request.
+     *
+     * @return list<array{sql: string, bindings: string, ms: float, location: string|null, leading_wildcard: bool}>
+     */
+    public function entries(): array
+    {
+        return $this->queries;
+    }
+
+    /**
+     * Individual query executions at or above `$thresholdMs`, slowest first.
+     *
+     * @return list<array{sql: string, ms: float, location: string|null, flags: list<string>}>
+     */
+    public function slowQueries(float $thresholdMs = QueryBottleneckAnalyzer::DEFAULT_SLOW_QUERY_MS): array
+    {
+        $slow = [];
+
+        foreach ($this->queries as $query) {
+            if ($query['ms'] >= $thresholdMs) {
+                $slow[] = [
+                    'sql' => $query['sql'],
+                    'ms' => round($query['ms'], 2),
+                    'location' => $query['location'],
+                    'flags' => ['SLOW', ...QueryBottleneckAnalyzer::sqlFlags($query['sql'], $query['leading_wildcard'])],
+                ];
+            }
+        }
+
+        usort($slow, static fn (array $a, array $b): int => ($b['ms'] <=> $a['ms']) ?: strcmp($a['sql'], $b['sql']));
+
+        return $slow;
+    }
+
+    /**
+     * Top normalized SQL shapes ranked by cumulative execution time.
+     *
+     * @return list<array{
+     *   sql: string,
+     *   runs: int,
+     *   distinct_bindings: int,
+     *   avoidable: int,
+     *   total_ms: float,
+     *   max_ms: float,
+     *   avg_ms: float,
+     *   flags: list<string>,
+     *   location: string|null,
+     * }>
+     */
+    public function topShapes(
+        int $limit = 10,
+        float $slowThresholdMs = QueryBottleneckAnalyzer::DEFAULT_SLOW_QUERY_MS,
+    ): array {
+        return QueryBottleneckAnalyzer::analyzeDigest($this, $slowThresholdMs, $limit);
     }
 
     /**
