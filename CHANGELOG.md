@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 - **Fast scalar HTML escaper bypassing Laravel 13 `EncodedHtmlString` + Closure allocations (`BladeEscaper`, `EncodedHtmlEscaper`, `BladeWrapper`, `BladeCallEmitter`, `AttributePhpEmitter`):**
   - Rewrites standard `echo e(...)` calls inside compiled components, single-echo slots, and interpolated attributes via `PhpToken::tokenize()` to `EncodedHtmlEscaper::escape()` (Laravel 13+) or `BladeEscaper::escape()` (Laravel 12), eliminating per-echo `new EncodedHtmlString` and Closure allocations while honoring live `EncodedHtmlString::encodeUsing()` callbacks, `Blade::stringable()`, `Htmlable`, `DeferringDisplayableValue`, `BackedEnum`, and full UTF-8 `ENT_SUBSTITUTE` parity.
