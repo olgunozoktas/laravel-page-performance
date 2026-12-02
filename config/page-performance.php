@@ -238,4 +238,11 @@ return [
      */
     'fixture' => null,
 
+    /*
+     * Optional custom benchmark cases appended to `php artisan perf:benchmark`.
+     * Each entry must be a class name implementing
+     * `Olgun\PagePerformance\Benchmark\BenchmarkCase` (or an instance).
+     */
+    'benchmarks' => [],
+
 ];

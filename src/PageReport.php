@@ -5,65 +5,36 @@ declare(strict_types=1);
 namespace Olgun\PagePerformance;
 
 use Illuminate\Support\Facades\DB;
+use Olgun\PagePerformance\Report\FindingCollector;
+use Olgun\PagePerformance\Report\FindingExtractor;
+use Olgun\PagePerformance\Report\PageFinding;
 use Olgun\PagePerformance\Support\EditorLink;
 
 /**
  * The measured pages, rendered so a reader knows what to open.
  *
  * MILLISECONDS ARE A COLUMN, NEVER THE SORT KEY. Rows are ordered by repeated
- * queries, then by database share, then by bytes, and only then by time. That
- * single rule is what stops the cold-process trap producing a confident wrong
- * ranking: the deterministic evidence decides the order and the clock is the
- * tiebreak of last resort.
+ * queries, then by database share, then by bytes, and only then by time.
  *
- * IT STATES ITS OWN CONDITIONS FIRST. A number that does not say what it
- * measured cannot be re-audited, and half the numbers here would be different
- * on another machine or another database. What was NOT measured is printed too,
- * because absence stated as a decision is the difference between a scope and a
- * blind spot.
- *
- * AN `ok` PAGE STILL PRINTS ITS NUMBERS. A healthy row and a row the tool
- * failed to measure must not look the same.
+ * Finding extraction is delegated to {@see FindingCollector} (Composite /
+ * Strategy over {@see FindingExtractor}), and
+ * sorting + run-median + diagnosis are computed ONCE per report instead of
+ * redundantly across every table method.
  */
 final readonly class PageReport
 {
     public const array COLUMNS = ['page', 'st', 'ms', 'spread', 'cold', 'db', 'lw', 'q', 'dup', 'snap', 'html', 'wire', 'diagnosis'];
 
-    /**
-     * The median page in this run, which is what `runaway` compares against.
-     *
-     * A NON-2XX IS EXCLUDED. An error page is small and fast, and five of them
-     * on one real board dragged the median down far enough to make a healthy
-     * page look like an outlier. The baseline must be built from pages.
-     *
-     * Null when fewer than three pages answered: two pages have no meaningful
-     * middle, and calling one of them the outlier is arithmetic, not evidence.
-     */
-    private function runMedianMs(): ?float
-    {
-        // Recomputed rather than memoised: this class is readonly on purpose,
-        // and a sweep is tens of pages, not thousands.
-        $times = [];
+    public const array FINDING_COLUMNS = ['#', 'pages', 'finding', 'evidence', 'where'];
 
-        foreach ($this->results as $result) {
-            $run = $result->representative();
+    /** @var list<PageResult> */
+    private array $sortedResults;
 
-            if ($run instanceof RequestMeasurement && $run->answeredWithThePage()) {
-                $times[] = $result->medianWallMs();
-            }
-        }
+    /** @var array<int, PageDiagnosis> */
+    private array $diagnoses;
 
-        if (count($times) < 3) {
-            return null;
-        }
-
-        sort($times);
-        $middle = intdiv(count($times), 2);
-
-        return count($times) % 2 === 1
-            ? $times[$middle]
-            : ($times[$middle - 1] + $times[$middle]) / 2;
-    }
+    /** @var list<array{page: string, findings: list<PageFinding>}> */
+    private array $collectedFindings;
 
     /**
      * @param  list<PageResult>  $results
@@ -80,7 +51,21 @@ final readonly class PageReport
         private ?LoadState $loadState = null,
         private bool $requests = false,
         private ?string $host = null,
-    ) {}
+        ?FindingCollector $findingCollector = null,
+    ) {
+        $this->sortedResults = self::sortResults($results);
+        $runMedianMs = self::computeRunMedianMs($this->sortedResults);
+
+        $diagnoses = [];
+
+        foreach ($this->sortedResults as $index => $result) {
+            $diagnoses[$index] = $result->diagnosis($runMedianMs);
+        }
+
+        $this->diagnoses = $diagnoses;
+        $collector = $findingCollector ?? FindingCollector::defaults();
+        $this->collectedFindings = $collector->collectAll($this->sortedResults, $this->diagnoses, $runMedianMs);
+    }
 
     /**
      * The table header: a named request is a `request`, a page is a `page`.
@@ -104,17 +89,154 @@ final readonly class PageReport
         return $this->opcacheState()->warning();
     }
 
-    private function opcacheState(): OpcacheState
-    {
-        return $this->opcache ?? app(OpcacheState::class);
-    }
-
     /**
      * @return array<string, string>
      */
     public function conditions(): array
     {
         return $this->requests ? RequestConditions::apply($this->pageConditions()) : $this->pageConditions();
+    }
+
+    /**
+     * @return list<array<int, string>>
+     */
+    public function rows(): array
+    {
+        $rows = [];
+
+        foreach ($this->sortedResults as $index => $result) {
+            $run = $result->representative();
+
+            if (! $run instanceof RequestMeasurement) {
+                $rows[] = [$result->route->label(), '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', 'COULD NOT MEASURE: '.$result->failure];
+
+                continue;
+            }
+
+            $rows[] = [
+                $result->route->label(),
+                (string) $run->status,
+                sprintf('%.1f', $run->wallMs),
+                sprintf('%.0f%%', $result->spreadPercent()),
+                sprintf('%.0f', $result->coldMs),
+                sprintf('%.1f', $run->dbMs()),
+                sprintf('%.1f', $run->livewireMs),
+                (string) $run->queries->count(),
+                (string) $run->queries->avoidableExecutions(),
+                self::kb($run->snapshots->totalBytes()),
+                self::kb($run->bytes),
+                self::kb($run->compressedBytes()),
+                $run->answeredWithThePage()
+                    ? implode(' · ', $this->diagnoses[$index]->labels())
+                    : sprintf('NOT THE PAGE — answered %d', $run->status),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Every actionable defect, grouped across pages, worst page first.
+     *
+     * @return list<array<int, string>>
+     */
+    public function findingRows(EditorLink $links): array
+    {
+        return FindingCollector::groupedRows($this->collectedFindings, $links, true);
+    }
+
+    /**
+     * Characteristics (where time goes / measurement trust), kept apart from defects.
+     *
+     * @return list<array<int, string>>
+     */
+    public function characteristicRows(EditorLink $links): array
+    {
+        return FindingCollector::groupedRows($this->collectedFindings, $links, false);
+    }
+
+    /**
+     * The pages behind each grouped finding, for `--json`.
+     *
+     * @return array<string, list<string>>
+     */
+    public function findingPages(): array
+    {
+        return FindingCollector::findingPages($this->collectedFindings);
+    }
+
+    /**
+     * Finding number => its location, for `--open=N`.
+     *
+     * @return array<int, string>
+     */
+    public function locations(): array
+    {
+        return FindingCollector::locations($this->collectedFindings);
+    }
+
+    /** Nothing measured is NOT a pass — the command turns this into exit 2. */
+    public function everythingMeasured(): bool
+    {
+        foreach ($this->results as $result) {
+            if (! $result->measured()) {
+                return false;
+            }
+        }
+
+        return $this->results !== [];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function toArray(): array
+    {
+        $blade = [];
+        $resources = [];
+
+        foreach ($this->sortedResults as $result) {
+            $run = $result->representative();
+
+            if (! $run instanceof RequestMeasurement) {
+                continue;
+            }
+
+            $label = $result->route->label();
+
+            if ($run->bladeProfile !== []) {
+                $blade[$label] = $run->bladeProfile;
+            }
+
+            if ($run->cpuMs > 0.0 || $run->peakMemoryMb > 0.0) {
+                $resources[$label] = [
+                    'cpu_ms' => round($run->cpuMs, 2),
+                    'peak_memory_mb' => round($run->peakMemoryMb, 2),
+                ];
+            }
+        }
+
+        $plain = new EditorLink(null, '', false);
+
+        return [
+            'conditions' => $this->conditions(),
+            'opcache_warning' => $this->opcacheWarning(),
+            'load_warning' => $this->loadWarning(),
+            'columns' => $this->columns(),
+            'rows' => $this->rows(),
+            'finding_columns' => self::FINDING_COLUMNS,
+            'findings' => $this->findingRows($plain),
+            'characteristics' => $this->characteristicRows($plain),
+            'finding_pages' => $this->findingPages(),
+            'blade' => $blade,
+            'resources' => $resources,
+            'skipped' => array_map(static fn (MeasurableRoute $r): array => ['route' => $r->name, 'reason' => $r->skipReason], $this->skipped),
+        ];
+    }
+
+    private function opcacheState(): OpcacheState
+    {
+        return $this->opcache ?? app(OpcacheState::class);
     }
 
     /**
@@ -146,9 +268,6 @@ final readonly class PageReport
             'Coverage' => $this->filter === ''
                 ? sprintf('%d measured · %d not requestable, each with a reason · %d could not be measured', count($this->results) - $failures, count($this->skipped), $failures)
                 : sprintf('FILTERED to "%s" — %d measured. This is NOT a sweep of the application.', $this->filter, count($this->results) - $failures),
-            // A guard that is off must say so. Silence about a watchdog reads
-            // as an armed one, and the whole point of it is what happens when
-            // nobody is watching the terminal.
             'Watchdog' => match (true) {
                 ! Watchdog::available() => 'OFF — ext-pcntl is absent, so a page with a loop will hang this sweep',
                 $this->watchdogSeconds <= 0 => 'OFF by --timeout=0 — a page with a loop will hang this sweep',
@@ -181,397 +300,71 @@ final readonly class PageReport
     }
 
     /**
-     * @return list<array<int, string>>
+     * Median wall time across healthy 2xx pages (null when fewer than 3 answered).
+     *
+     * @param  list<PageResult>  $results
      */
-    public function rows(): array
+    private static function computeRunMedianMs(array $results): ?float
     {
-        $sorted = $this->sorted();
+        $times = [];
 
-        return array_map(function (PageResult $result): array {
+        foreach ($results as $result) {
             $run = $result->representative();
 
-            if (! $run instanceof RequestMeasurement) {
-                return [$result->route->label(), '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', 'COULD NOT MEASURE: '.$result->failure];
+            if ($run instanceof RequestMeasurement && $run->answeredWithThePage()) {
+                $times[] = $run->wallMs;
             }
+        }
 
-            return [
-                $result->route->label(),
-                (string) $run->status,
-                sprintf('%.1f', $result->medianWallMs()),
-                sprintf('%.0f%%', $result->spreadPercent()),
-                sprintf('%.0f', $result->coldMs),
-                sprintf('%.1f', $run->dbMs()),
-                sprintf('%.1f', $run->livewireMs),
-                (string) $run->queries->count(),
-                (string) $run->queries->avoidableExecutions(),
-                $this->kb($run->snapshots->totalBytes()),
-                $this->kb($run->bytes),
-                $this->kb($run->compressedBytes()),
-                // A non-2xx is NOT the page. Five routes on one real board
-                // answered 404 because their flags were off, and every one was
-                // reported as a healthy page that sorted to the bottom of an
-                // evidence-first ranking — which reads as the healthiest pages
-                // in the application.
-                $run->answeredWithThePage()
-                    ? implode(' · ', $result->diagnosis($this->runMedianMs())->labels())
-                    : sprintf('NOT THE PAGE — answered %d', $run->status),
-            ];
-        }, $sorted);
-    }
+        if (count($times) < 3) {
+            return null;
+        }
 
-    public const array FINDING_COLUMNS = ['#', 'pages', 'finding', 'evidence', 'where'];
+        sort($times);
+        $middle = intdiv(count($times), 2);
 
-    /**
-     * Every finding, GROUPED, worst page first.
-     *
-     * ONE DEFECT IS ONE ROW, however many pages carry it. A real sweep produced
-     * 77 rows, and 28 of them were the same table-existence check from the same
-     * line of the same shared-data class — one defect, printed once per page,
-     * burying the six that were distinct. A report you have to de-duplicate by
-     * eye is a report that gets skimmed.
-     *
-     * Grouping is by finding, evidence and location together, so two pages
-     * repeating DIFFERENT queries stay two rows.
-     *
-     * @return list<array<int, string>>
-     */
-    public function findingRows(EditorLink $links): array
-    {
-        return $this->rowsFor($links, true);
+        return count($times) % 2 === 1
+            ? $times[$middle]
+            : ($times[$middle - 1] + $times[$middle]) / 2;
     }
 
     /**
-     * Where the time goes, and where a measurement should not be trusted.
+     * Schwartzian pre-keyed sort: worst first by evidence, computing each page's
+     * sort tuple once instead of O(P log P) times inside `usort`.
      *
-     * NOT defects, and kept apart from them for a reason: a board with every
-     * duplicate query fixed still had five rows, none of which anybody should
-     * act on. A findings count that cannot reach zero is a count people stop
-     * reading.
-     *
-     * @return list<array<int, string>>
-     */
-    public function characteristicRows(EditorLink $links): array
-    {
-        return $this->rowsFor($links, false);
-    }
-
-    /**
-     * @return list<array<int, string>>
-     */
-    private function rowsFor(EditorLink $links, bool $defectsOnly): array
-    {
-        $groups = [];
-
-        foreach ($this->sorted() as $result) {
-            foreach ($this->findingsFor($result) as $finding) {
-                if (in_array($finding['finding'], PageDiagnosis::DEFECTS, true) !== $defectsOnly) {
-                    continue;
-                }
-
-                $key = $finding['finding'].'|'.$finding['evidence'].'|'.$finding['where'];
-
-                $groups[$key] ??= [...$finding, 'pages' => []];
-                $groups[$key]['pages'][] = $result->route->label();
-            }
-        }
-
-        $rows = [];
-        $n = 0;
-
-        foreach ($groups as $group) {
-            $pages = $group['pages'];
-
-            $rows[] = [
-                (string) ++$n,
-                count($pages) === 1 ? $pages[0] : sprintf('%d pages', count($pages)),
-                $group['finding'],
-                $group['evidence'],
-                // An em dash for a finding that HAS no location, never
-                // "location unknown" — that phrase means we looked and failed,
-                // and a payload size has no line of code to point at.
-                $group['where'] === '' ? '—' : $links->render($group['where']),
-            ];
-        }
-
-        return $rows;
-    }
-
-    /**
-     * The pages behind a grouped finding, for `--json` and for anyone who needs
-     * the list rather than the count.
-     *
-     * @return array<string, list<string>>
-     */
-    public function findingPages(): array
-    {
-        $groups = [];
-
-        foreach ($this->sorted() as $result) {
-            foreach ($this->findingsFor($result) as $finding) {
-                $groups[$finding['finding'].' · '.$finding['evidence']][] = $result->route->label();
-            }
-        }
-
-        return $groups;
-    }
-
-    /**
-     * @return list<array{finding: string, evidence: string, where: string}>
-     */
-    private function findingsFor(PageResult $result): array
-    {
-        $run = $result->representative();
-
-        // A 404 is not a fast page; it is not the page. Nothing measured on a
-        // non-2xx response says anything about the route it was requested for.
-        if (! $run instanceof RequestMeasurement || ! $run->answeredWithThePage() || $result->diagnosis($this->runMedianMs())->isOk()) {
-            return [];
-        }
-
-        $labels = $result->diagnosis($this->runMedianMs())->labels();
-        $defects = PageDiagnosis::DEFECTS;
-        $found = [];
-
-        foreach ($run->queries->repeated() as $repeat) {
-            $found[] = [
-                'finding' => 'repeated-query',
-                'evidence' => sprintf('x%d %s', $repeat['runs'], mb_strimwidth($repeat['sql'], 0, 58, '…')),
-                'where' => $repeat['location'] ?? '',
-            ];
-        }
-
-        foreach ($run->queries->nPlusOne() as $loop) {
-            $found[] = [
-                'finding' => 'n-plus-one',
-                'evidence' => sprintf('%d distinct bindings · %s', $loop['distinct_bindings'], mb_strimwidth($loop['sql'], 0, 44, '…')),
-                'where' => $loop['location'] ?? '',
-            ];
-        }
-
-        if (in_array('runaway', $labels, true)) {
-            $median = $this->runMedianMs() ?? 0.0;
-            $found[] = [
-                'finding' => 'runaway',
-                // No file, deliberately. Every other finding names one because a
-                // query or a component reported its own call site. Nothing
-                // reports a loop, so pointing anywhere would be a guess.
-                'evidence' => sprintf(
-                    '%.0f ms — %.0fx the run median of %.1f ms, with no query, vendor call or component to explain it. Read the controller.',
-                    $result->medianWallMs(),
-                    $result->medianWallMs() / max($median, 0.01),
-                    $median,
-                ),
-                'where' => '',
-            ];
-        }
-
-        if (in_array('vendor-bound', $labels, true)) {
-            $found[] = [
-                'finding' => 'vendor-bound',
-                'evidence' => sprintf('outbound HTTP inside the render — %s', $run->outbound->summary()),
-                'where' => '',
-            ];
-        }
-
-        if (in_array('uncacheable', $labels, true)) {
-            $found[] = [
-                'finding' => 'uncacheable',
-                'evidence' => $run->carriesPerSessionState()
-                    // The important half. Removing the header would publish one
-                    // visitor's token to the next.
-                    ? 'no-store — and this page carries a per-session token, so it could NOT be shared-cached anyway'
-                    : 'Livewire set no-store; nothing per-session is on the page, so this one is worth questioning',
-                'where' => '',
-            ];
-        }
-
-        if (in_array('db-bound', $labels, true)) {
-            $slowest = $run->queries->slowest();
-            $found[] = [
-                'finding' => 'db-bound',
-                'evidence' => sprintf('%.0f%% of the request is the database · slowest %.1f ms', $run->dbMs() / max($run->wallMs, 0.01) * 100, $slowest['ms'] ?? 0.0),
-                'where' => $slowest['location'] ?? '',
-            ];
-        }
-
-        if (in_array('livewire-bound', $labels, true)) {
-            $found[] = [
-                'finding' => 'livewire-bound',
-                'evidence' => sprintf('%.0f%% of the request is Livewire', $run->livewireMs / max($run->wallMs, 0.01) * 100),
-                'where' => '',
-            ];
-        }
-
-        foreach ($run->components as $component) {
-            if ($component->isChildHeavy($run->childMs)) {
-                $largest = $component->largestChildMs($run->childMs);
-                $childId = $component->largestChildId($run->childMs);
-
-                $found[] = [
-                    'finding' => 'child-heavy',
-                    // The child is NAMED. The previous wording said "one child"
-                    // while summing all of them, which is a false sentence
-                    // about any normally composed page.
-                    'evidence' => sprintf(
-                        '%s spends %.0f%% of its %.1f ms render inside %s',
-                        $component->name,
-                        $largest / max($component->renderMs(), 0.01) * 100,
-                        $component->renderMs(),
-                        $childId === null ? 'a child' : $run->componentName($childId),
-                    ),
-                    'where' => '',
-                ];
-            }
-        }
-
-        if (in_array('payload-heavy', $labels, true) || in_array('oversized-html', $labels, true)) {
-            $found[] = [
-                'finding' => 'payload-heavy',
-                'evidence' => sprintf('%s over the wire (%s uncompressed)', $this->kb($run->compressedBytes()), $this->kb($run->bytes)),
-                'where' => '',
-            ];
-        }
-
-        $heaviest = $run->snapshots->heaviest();
-
-        if (in_array('snapshot-heavy', $labels, true) && $heaviest !== null) {
-            $found[] = [
-                'finding' => 'snapshot-heavy',
-                'evidence' => sprintf('%s carries %s, sent up AND back per interaction', $heaviest['name'], $this->kb($heaviest['bytes'])),
-                'where' => '',
-            ];
-        }
-
-        if ($run->htmlAudit !== null) {
-            foreach ($run->htmlAudit->findings as $htmlFinding) {
-                $found[] = [
-                    'finding' => $htmlFinding->label,
-                    'evidence' => $htmlFinding->evidence,
-                    'where' => '',
-                ];
-            }
-        }
-
-        if ($result->isNoisy()) {
-            $found[] = [
-                'finding' => 'noisy-measurement',
-                'evidence' => sprintf('%.0f%% spread — this row\'s position is not trustworthy', $result->spreadPercent()),
-                'where' => '',
-            ];
-        }
-
-        return $found;
-    }
-
-    /**
-     * Finding number => its location, for `--open=N`.
-     *
-     * Numbered exactly as the two tables print them, so the number a reader
-     * types is the number they are looking at.
-     *
-     * @return array<int, string>
-     */
-    public function locations(): array
-    {
-        $plain = new EditorLink(null, '', false);
-        $found = [];
-        $n = 0;
-
-        foreach ([$this->findingRows($plain), $this->characteristicRows($plain)] as $table) {
-            foreach ($table as $row) {
-                $n++;
-
-                if ($row[4] !== '—' && $row[4] !== 'location unknown') {
-                    $found[$n] = $row[4];
-                }
-            }
-        }
-
-        return $found;
-    }
-
-    /** Nothing measured is NOT a pass — the command turns this into exit 2. */
-    public function everythingMeasured(): bool
-    {
-        foreach ($this->results as $result) {
-            if (! $result->measured()) {
-                return false;
-            }
-        }
-
-        return $this->results !== [];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    public function toArray(): array
-    {
-        $blade = [];
-        $resources = [];
-
-        foreach ($this->sorted() as $result) {
-            $run = $result->representative();
-
-            if (! $run instanceof RequestMeasurement) {
-                continue;
-            }
-
-            $label = $result->route->label();
-
-            if ($run->bladeProfile !== []) {
-                $blade[$label] = $run->bladeProfile;
-            }
-
-            if ($run->cpuMs > 0.0 || $run->peakMemoryMb > 0.0) {
-                $resources[$label] = [
-                    'cpu_ms' => round($run->cpuMs, 2),
-                    'peak_memory_mb' => round($run->peakMemoryMb, 2),
-                ];
-            }
-        }
-
-        return [
-            'conditions' => $this->conditions(),
-            'opcache_warning' => $this->opcacheWarning(),
-            'load_warning' => $this->loadWarning(),
-            'columns' => $this->columns(),
-            'rows' => $this->rows(),
-            'finding_columns' => self::FINDING_COLUMNS,
-            'findings' => $this->findingRows(new EditorLink(null, '', false)),
-            'characteristics' => $this->characteristicRows(new EditorLink(null, '', false)),
-            'finding_pages' => $this->findingPages(),
-            'blade' => $blade,
-            'resources' => $resources,
-            'skipped' => array_map(static fn (MeasurableRoute $r): array => ['route' => $r->name, 'reason' => $r->skipReason], $this->skipped),
-        ];
-    }
-
-    /**
-     * Worst first, by EVIDENCE rather than by clock.
-     *
+     * @param  list<PageResult>  $results
      * @return list<PageResult>
      */
-    private function sorted(): array
+    private static function sortResults(array $results): array
     {
-        $sorted = $this->results;
+        $keyed = [];
 
-        usort($sorted, function (PageResult $a, PageResult $b): int {
-            $runA = $a->representative();
-            $runB = $b->representative();
+        foreach ($results as $result) {
+            $run = $result->representative();
+            $measured = $run instanceof RequestMeasurement;
+            $keyed[] = [
+                'result' => $result,
+                'measured' => $measured,
+                'avoidable' => $measured ? $run->queries->avoidableExecutions() : -1,
+                'dbMs' => $measured ? $run->dbMs() : -1.0,
+                'bytes' => $measured ? $run->bytes : -1,
+                'wallMs' => $measured ? $run->wallMs : -1.0,
+            ];
+        }
 
-            if (! $runA instanceof RequestMeasurement || ! $runB instanceof RequestMeasurement) {
-                return $runB instanceof RequestMeasurement ? 1 : -1;
+        usort($keyed, static function (array $a, array $b): int {
+            if (! $a['measured'] || ! $b['measured']) {
+                return $b['measured'] ? 1 : -1;
             }
 
-            return [$runB->queries->avoidableExecutions(), $runB->dbMs(), $runB->bytes, $b->medianWallMs()]
-                <=> [$runA->queries->avoidableExecutions(), $runA->dbMs(), $runA->bytes, $a->medianWallMs()];
+            return [$b['avoidable'], $b['dbMs'], $b['bytes'], $b['wallMs']]
+                <=> [$a['avoidable'], $a['dbMs'], $a['bytes'], $a['wallMs']];
         });
 
-        return $sorted;
+        return array_column($keyed, 'result');
     }
 
-    private function kb(int $bytes): string
+    private static function kb(int $bytes): string
     {
         return $bytes >= 1_024 ? sprintf('%.0fK', $bytes / 1_024) : (string) $bytes;
     }

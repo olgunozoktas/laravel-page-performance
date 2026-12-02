@@ -649,7 +649,12 @@ php artisan perf:pages --json              # includes queries, Livewire, Blade o
 php artisan perf:requests --queries        # per-request SQL bottleneck breakdown for POST/API requests
 php artisan perf:blade-parity / /dashboard # byte-for-byte HTML parity check (standard Blade vs optimizer)
 php artisan perf:audit                     # static Blade, Livewire, Alpine, and CWV code audit
+php -d opcache.enable_cli=1 artisan perf:benchmark --suite=all          # run all 15 built-in benchmarks with SHA-256 parity checks
+php -d opcache.enable_cli=1 artisan perf:benchmark --save=/tmp/base.json # save immutable baseline snapshot (Memento)
+php -d opcache.enable_cli=1 artisan perf:benchmark --compare=/tmp/base.json --format=markdown --fail-on-regression=15
 ```
+
+**Repeatable benchmark suite & architecture ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)):** `php artisan perf:benchmark` (or `composer bench` / `bin/benchmark` inside this package) runs 15 repeatable benchmarks across 5 suites (`blade`, `html`, `query`, `report`, `audit`), verifying byte-for-byte SHA-256 parity against stock Laravel Blade on every Blade case, warning on disabled OPcache or high CPU load (`LoadState`), saving/diffing Memento JSON snapshots (`--save=`, `--compare=`, `--fail-on-regression=`), and formatting output as `table`, `json`, or `markdown`. Register custom `BenchmarkCase` classes in `config('page-performance.benchmarks')`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full architecture diagram and design pattern guide.
 
 **Database query bottleneck breakdown (`--queries` & `/_perf/profiler`):** every `perf:pages` and `perf:requests` run already records SQL counts, total DB time, exact duplicate executions (`repeated-query`), N+1 loops (`n-plus-one`), and `db-bound` pages. Pass `--queries` (with optional `--slow-query-ms=50` or `PAGE_PERFORMANCE_SLOW_QUERY_MS`) to rank the top normalized SQL shapes by cumulative time with clickable call sites (`where`) and actionable bottleneck flags (`SLOW`, `DUP`, `N+1`, top-level `SELECT *`, `LEADING-%`, `FUNC-IN-WHERE`, deep `OFFSET`, and `ORDER-RAND`). Bindings are hashed or boolean-checked at the capture boundary so raw PII values are never stored or printed. Debug traces (`TraceRecorder`, `perf:trace:show`, and `/_perf/profiler`) record the same top normalized `sql_queries` and surface slow-query recommendations automatically.
 
