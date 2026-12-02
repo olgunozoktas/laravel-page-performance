@@ -90,6 +90,21 @@ Measured across **5,000 renders** using `getrusage()` CPU time (min of 5 runs af
 | **`v0.6.0`** Dynamic pass-through fold (`autoSafeFold`) | — | — | **`14.08 ms`** | **29.4x** (`-96.6%`) | Folds dynamic `:id`, `:title`, and `$slot` at compile time (`2.9x` vs compiled) |
 | **`v0.6.0`** Static fold / auto-promoted memo | **`0.78 ms`** | **552x** (`-99.8%`) | — | — | Zero-runtime static HTML (`promoteStaticMemoToFold(true)` promotes pure static memo calls) |
 
+#### Runtime & Compiler Hot-Path Improvements (`v0.7.0` → Unreleased)
+
+Measured on PHP 8.4 (`opcache.enable_cli=1`, median of 7 runs after warmup, `2026-12-02`) with **100% byte-for-byte HTML parity**:
+
+| Workload | `v0.7.0` | Current | Speedup / Reduction | Key Optimization |
+|---|---:|---:|---:|---|
+| Paired leaf `@props` + static slot (5k) | `6.434 ms` | **`3.131 ms`** | **2.05x** (`-51.3%`) | Direct CV `@props` (no `extract()`), hoisted preamble, leaf `@aware` & `ob_start()` elision |
+| Self-closing leaf `@props` (5k) | `5.133 ms` | **`3.798 ms`** | **1.35x** (`-26.0%`) | Direct CV `@props` + hoisted `BladeRuntime::instance()` / `function_exists()` |
+| Paired card `@props` + `merge()` + `{{ $slot }}` (5k) | `17.165 ms` | **`10.746 ms`** | **1.60x** (`-37.4%`) | Single-echo slot `ob_start()` elision + zero-copy `merge(['class' => ...])` fast-path |
+| Memoized static inputs (5k) | `2.722 ms` | **`0.271 ms`** | **10.04x** (`-90.0%`) | Compile-time static memo key + direct `memoStore->entries` lookup |
+| Memoized dynamic inputs (5k, 10 keys) | `2.542 ms` | **`2.116 ms`** | **1.20x** (`-16.8%`) | Single-call `BladeRuntime::memoFetchFor()` + hoisted preamble |
+| `BladeWhitespaceCompactor` (50 cards × 100) | `45.371 ms` | **`24.700 ms`** | **1.84x** (`-45.6%`) | PCRE2 first-letter trie + possessive lookahead + case-sensitive fast-path |
+| Compiled PHP view size (200 paired tags) | `281,000 B` | **`98,296 B`** | **2.86x smaller** (`-65.0%`) | Template-level preamble hoisting + `BladeRuntime::callObserved()` |
+| `AddPerformanceHints` middleware (5k reqs) | `19.688 ms` | **`16.140 ms`** | **1.22x** (`-18.0%`) | Config-keyed static `Link` header memoization |
+
 ### 2. Static Code Audit (`perf:audit`) & Blade Advisor (`perf:blade-plan`)
 
 <picture>

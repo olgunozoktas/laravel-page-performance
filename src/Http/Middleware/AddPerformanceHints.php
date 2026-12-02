@@ -17,8 +17,13 @@ use Symfony\Component\HttpFoundation\Response;
  * contains a CSRF token, a `wire:snapshot`, or a `Set-Cookie` header, preventing
  * cross-visitor token/session leaks.
  */
-final readonly class AddPerformanceHints
+final class AddPerformanceHints
 {
+    /** @var list<mixed>|null */
+    private static ?array $cachedPreloads = null;
+
+    private static string $cachedLinkHeader = '';
+
     /**
      * @param  Closure(Request): Response  $next
      */
@@ -45,6 +50,14 @@ final readonly class AddPerformanceHints
         $preloads = config()->array('page-performance.preload', []);
 
         if ($preloads === []) {
+            return;
+        }
+
+        if (self::$cachedPreloads === $preloads) {
+            if (self::$cachedLinkHeader !== '') {
+                $response->headers->set('Link', self::$cachedLinkHeader, false);
+            }
+
             return;
         }
 
@@ -80,8 +93,11 @@ final readonly class AddPerformanceHints
             $links[] = implode('; ', $parts);
         }
 
-        if ($links !== []) {
-            $response->headers->set('Link', implode(', ', $links), false);
+        self::$cachedPreloads = $preloads;
+        self::$cachedLinkHeader = implode(', ', $links);
+
+        if (self::$cachedLinkHeader !== '') {
+            $response->headers->set('Link', self::$cachedLinkHeader, false);
         }
     }
 

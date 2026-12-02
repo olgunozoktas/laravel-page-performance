@@ -6,6 +6,7 @@ namespace Olgun\PagePerformance\Blade;
 
 use Illuminate\Support\Arr;
 use Illuminate\View\AppendableAttributeValue;
+use Illuminate\View\Compilers\BladeCompiler as LaravelBladeCompiler;
 use Illuminate\View\ComponentAttributeBag;
 
 /**
@@ -33,6 +34,29 @@ final class BladeAttributeBag extends ComponentAttributeBag
      */
     public function merge(array $attributeDefaults = [], $escape = true): static
     {
+        // Fast-path for the dominant `merge(['class' => '...'])` pattern (zero intermediate arrays).
+        if (
+            count($attributeDefaults) === 1
+            && isset($attributeDefaults['class'])
+            && is_string($attributeDefaults['class'])
+            && (! isset($this->attributes['class']) || is_string($this->attributes['class']))
+        ) {
+            $defaultClass = $attributeDefaults['class'];
+
+            if ($escape && strpbrk($defaultClass, '&"\'<>') !== false) {
+                $defaultClass = htmlspecialchars($defaultClass, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
+            }
+
+            $existing = isset($this->attributes['class']) && is_string($this->attributes['class'])
+                ? $this->attributes['class']
+                : '';
+            $merged = $defaultClass === ''
+                ? $existing
+                : ($existing === '' || $existing === $defaultClass ? $defaultClass : $defaultClass.' '.$existing);
+
+            return new self(['class' => $merged] + $this->attributes);
+        }
+
         if ($this->attributes === []) {
             if ($attributeDefaults === []) {
                 return new self([]);
@@ -43,7 +67,9 @@ final class BladeAttributeBag extends ComponentAttributeBag
                     $attributeDefaults[$key] = $this->resolveAppendableAttributeDefault($attributeDefaults, $key, $escape);
                 } elseif ($escape) {
                     if (is_string($value)) {
-                        $attributeDefaults[$key] = htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
+                        $attributeDefaults[$key] = strpbrk($value, '&"\'<>') === false
+                            ? $value
+                            : htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
                     } elseif ($this->shouldEscapeAttributeValue($escape, $value)) {
                         if (is_int($value) || is_float($value) || $value instanceof \BackedEnum) {
                             $attributeDefaults[$key] = e($value);
@@ -64,7 +90,9 @@ final class BladeAttributeBag extends ComponentAttributeBag
                 $result[$key] = $this->resolveAppendableAttributeDefault($result, $key, $escape);
             } elseif ($escape) {
                 if (is_string($value)) {
-                    $result[$key] = htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
+                    $result[$key] = strpbrk($value, '&"\'<>') === false
+                        ? $value
+                        : htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', true);
                 } elseif ($this->shouldEscapeAttributeValue($escape, $value)) {
                     if (is_int($value) || is_float($value) || $value instanceof \BackedEnum) {
                         $result[$key] = e($value);
@@ -200,7 +228,7 @@ final class BladeAttributeBag extends ComponentAttributeBag
 
     public function __toString(): string
     {
-        $parts = [];
+        $out = '';
 
         foreach ($this->attributes as $key => $value) {
             if ($value === false || $value === null) {
@@ -213,18 +241,19 @@ final class BladeAttributeBag extends ComponentAttributeBag
                 $value = ($keyStr === 'x-data' || str_starts_with($keyStr, 'wire:')) ? '' : $keyStr;
             }
 
-            if (FoldPlaceholderEngine::isPlaceholder($value)) {
-                /** @var string $value */
-                $parts[] = '[PERF_ATTR:'.$value.':'.$keyStr.']';
+            if (is_string($value) && str_starts_with($value, '__PERF_FOLD_') && FoldPlaceholderEngine::isPlaceholder($value)) {
+                $out .= ($out === '' ? '' : ' ').'[PERF_ATTR:'.$value.':'.$keyStr.']';
 
                 continue;
             }
 
-            $str = is_scalar($value) || $value instanceof \Stringable ? (string) $value : '';
-            $parts[] = $keyStr.'="'.str_replace('"', '\\"', trim($str)).'"';
+            $str = is_string($value) ? $value : (is_scalar($value) || $value instanceof \Stringable ? (string) $value : '');
+            $trimmed = trim($str);
+            $escaped = str_contains($trimmed, '"') ? str_replace('"', '\\"', $trimmed) : $trimmed;
+            $out .= ($out === '' ? '' : ' ').$keyStr.'="'.$escaped.'"';
         }
 
-        return implode(' ', $parts);
+        return $out;
     }
 
     /**
@@ -262,5 +291,43 @@ final class BladeAttributeBag extends ComponentAttributeBag
         }
 
         return implode(' ', $styles);
+    }
+
+    /**
+     * Merge an attribute bag forwarded via `:attributes="$attributes"` with the
+     * component's own attributes (properly merging `class` and `style`).
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    public static function mergeForwarded(array $attributes, bool $folding = false): array
+    {
+        if (! array_key_exists('attributes', $attributes)) {
+            return $attributes;
+        }
+
+        $parent = $attributes['attributes'];
+
+        if (! $parent instanceof ComponentAttributeBag) {
+            $attributes['attributes'] = $folding
+                ? BladeRuntime::sanitizeFoldedAttribute($parent)
+                : LaravelBladeCompiler::sanitizeComponentAttribute($parent);
+
+            return $attributes;
+        }
+
+        unset($attributes['attributes']);
+
+        /** @var array<string, mixed> $parentAttrs */
+        $parentAttrs = $parent->getAttributes();
+
+        if ($attributes === [] && ! array_key_exists('class', $parentAttrs) && ! array_key_exists('style', $parentAttrs)) {
+            return $parentAttrs;
+        }
+
+        /** @var array<string, mixed> $merged */
+        $merged = (new self($parentAttrs))->merge($attributes, false)->getAttributes();
+
+        return $merged;
     }
 }

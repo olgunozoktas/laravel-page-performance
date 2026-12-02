@@ -17,13 +17,31 @@ final class ComponentResolver
     /** @var array<string, ?string> */
     private array $pathCache = [];
 
-    /** @var array<string, array{mtime: int, strategy: array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, isPure: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null}> */
+    /** @var array<string, array{mtime: int, pass: int, strategy: array{compile: bool, memo: bool, fold: bool, isLeaf: bool, usesThis: bool, isPure: bool, safe: list<string>, unsafe: list<string>, source: string, parsed: DirectiveParser}|null}> */
     private array $strategyCache = [];
+
+    private int $compilePassDepth = 0;
+
+    private int $compilePassId = 0;
 
     public function __construct(
         private readonly LaravelBladeCompiler $blade,
         private readonly BladeConfig $config,
     ) {}
+
+    public function beginCompilePass(): void
+    {
+        if ($this->compilePassDepth === 0) {
+            $this->compilePassId++;
+        }
+
+        $this->compilePassDepth++;
+    }
+
+    public function endCompilePass(): void
+    {
+        $this->compilePassDepth = max(0, $this->compilePassDepth - 1);
+    }
 
     public function clearCache(): void
     {
@@ -153,15 +171,25 @@ final class ComponentResolver
      */
     public function strategyFor(string $path): ?array
     {
+        if (
+            $this->compilePassDepth > 0
+            && isset($this->strategyCache[$path])
+            && $this->strategyCache[$path]['pass'] === $this->compilePassId
+        ) {
+            return $this->strategyCache[$path]['strategy'];
+        }
+
         $exists = is_file($path);
         $mtime = $exists ? (int) filemtime($path) : -1;
 
         if (isset($this->strategyCache[$path]) && $this->strategyCache[$path]['mtime'] === $mtime) {
+            $this->strategyCache[$path]['pass'] = $this->compilePassId;
+
             return $this->strategyCache[$path]['strategy'];
         }
 
         if (! $exists) {
-            $this->strategyCache[$path] = ['mtime' => -1, 'strategy' => null];
+            $this->strategyCache[$path] = ['mtime' => -1, 'pass' => $this->compilePassId, 'strategy' => null];
 
             return null;
         }
@@ -172,7 +200,7 @@ final class ComponentResolver
 
         // Explicit exclusion always wins unless overridden by a file-level directive.
         if ($opt['compile'] === false) {
-            $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => null];
+            $this->strategyCache[$path] = ['mtime' => $mtime, 'pass' => $this->compilePassId, 'strategy' => null];
 
             return null;
         }
@@ -186,13 +214,13 @@ final class ComponentResolver
             && ! preg_match('/(?<![\w@])@perf\b/', DirectiveParser::stripNonDirectiveRegions($source))
             && ! $this->config->shouldCompile($path)
         ) {
-            $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => null];
+            $this->strategyCache[$path] = ['mtime' => $mtime, 'pass' => $this->compilePassId, 'strategy' => null];
 
             return null;
         }
 
         if (! FoldSafetyChecker::isSafeToCompile($source)) {
-            $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => null];
+            $this->strategyCache[$path] = ['mtime' => $mtime, 'pass' => $this->compilePassId, 'strategy' => null];
 
             return null;
         }
@@ -211,7 +239,7 @@ final class ComponentResolver
             : $configuredCompile;
 
         if (! $shouldCompile) {
-            $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => null];
+            $this->strategyCache[$path] = ['mtime' => $mtime, 'pass' => $this->compilePassId, 'strategy' => null];
 
             return null;
         }
@@ -241,7 +269,7 @@ final class ComponentResolver
             'parsed' => $parsed,
         ];
 
-        $this->strategyCache[$path] = ['mtime' => $mtime, 'strategy' => $strategy];
+        $this->strategyCache[$path] = ['mtime' => $mtime, 'pass' => $this->compilePassId, 'strategy' => $strategy];
 
         return $strategy;
     }
@@ -341,30 +369,20 @@ final class ComponentResolver
             return false;
         }
 
+        $dirs = array_values($this->blade->getAnonymousComponentNamespaces());
+
         foreach ($this->blade->getAnonymousComponentPaths() as $entry) {
-            if (! is_array($entry)) {
-                continue;
+            if (is_array($entry) && is_string($entry['path'] ?? null)) {
+                $dirs[] = $entry['path'];
             }
+        }
 
-            $dir = $entry['path'] ?? null;
-
+        foreach ($dirs as $dir) {
             if (! is_string($dir)) {
                 continue;
             }
 
             $realDir = realpath($dir);
-
-            if ($realDir !== false && str_starts_with($realFile, rtrim($realDir, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR)) {
-                return true;
-            }
-        }
-
-        foreach ($this->blade->getAnonymousComponentNamespaces() as $base) {
-            if (! is_string($base)) {
-                continue;
-            }
-
-            $realDir = realpath($base);
 
             if ($realDir !== false && str_starts_with($realFile, rtrim($realDir, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR)) {
                 return true;
