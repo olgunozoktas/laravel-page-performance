@@ -65,9 +65,23 @@ Install it as a regular dependency only if you enable the built-in Blade optimiz
 
 Livewire is **optional**. Without it you get every page-level metric, the Blade optimizer, HTML SEO/CWV checks, and `perf:audit`; with it you also get per-component Livewire render timing and snapshot payload bytes.
 
-## Performance: Previous Versions vs Now (`v0.2.0` → `v0.6.0`)
+### Which package includes what?
 
-Every release from `v0.2.0` (stock Laravel Blade baseline) through `v0.6.0` was benchmarked in isolation from its git tag on the same machine (`PHP 8.4.28`, `opcache.enable_cli=1`, Apple Silicon, `2026-12-01`) with **100% byte-for-byte HTML parity** across all rendering modes.
+Both packages ship the **exact same production Blade optimizer and instant-page HTML runtime** (`v0.8.0` / `v0.2.0`). Splitting lets you keep dev/CI profiling tools out of production `vendor/`:
+
+| Capability | `laravel-page-performance` | `laravel-blade-optimizer` |
+|---|:---:|:---:|
+| Direct CV `@props` compiler (no `extract()`), preamble hoisting, single-echo slot `ob_start()` elision | **Yes** | **Yes** |
+| Compile-time static memo keys, `memoFetchFor()`, Octane `persistentMemo()`, static `memo` → `fold` promotion | **Yes** | **Yes** |
+| Dynamic pass-through folding (`autoSafeFold`), `@unblaze`, `FoldManifest`, collection-free `BladeAttributeBag` | **Yes** | **Yes** |
+| Single-file OPcache bundle (`perf:blade:warm` / `blade:warm`) & non-recursive stack elision | **Yes** | **Yes** |
+| Compile-time HTML compaction (`BladeWhitespaceCompactor`), `DeduplicateSvgIcons`, `AddPerformanceHints`, Speculation Rules | **Yes** | **Yes** |
+| `perf:pages`, `perf:requests`, `perf:blade-parity`, `perf:blade-plan`, 22-rule PHP/Rust `perf:audit` | **Yes** | — (`require-dev`) |
+| Unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`) & `ExternalBladeBridge` | **Yes** | — (`BladeTracer` hook) |
+
+## Performance: Previous Versions vs Now (`v0.2.0` → `v0.8.0`)
+
+Every release from `v0.2.0` (stock Laravel Blade baseline) through `v0.6.0` was benchmarked in isolation from its git tag on the same machine (`PHP 8.4.28`, `opcache.enable_cli=1`, Apple Silicon, `2026-12-01`), followed by head-to-head hot-path benchmarks for `v0.7.0` (`2026-12-01`) and `v0.8.0` (`2026-12-02`) with **100% byte-for-byte HTML parity** across all rendering modes.
 
 ### 1. Blade Component Rendering Speed
 
@@ -161,20 +175,23 @@ Measured on the same machine (`PHP 8.4`, Apple Silicon, median of 5–7 runs aft
 
 ### 4. Version-by-Version Capability Matrix
 
-| Capability | `v0.2.0` | `v0.3.0` | `v0.4.0` | `v0.5.0` | `v0.6.0` |
-|---|:---:|:---:|:---:|:---:|:---:|
-| `perf:pages` & `perf:requests` deterministic profiler | Yes | Yes | Yes | Yes | Yes |
-| SEO & Core Web Vitals `HtmlAuditor` + Speculation Rules / Early Hints | — | Yes | Yes | Yes | Yes |
-| Blade compiler (`compile`, `memo`, static `fold`, `@perf`/`@blaze`/`@unblaze`) | — | Yes | Yes | Yes | Yes |
-| Zero-buffer static wrapper, leaf fast-path & whitespace compaction | — | — | Yes | Yes | Yes |
-| Dynamic pass-through folding (`autoSafeFold`), `FoldManifest`, `BladeAttributeBag` | — | — | — | Yes | Yes |
-| Unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`) | — | — | — | Yes | Yes |
-| Single-file OPcache bundle (`perf:blade:warm`) & non-recursive stack elision | — | — | — | — | **Yes** |
-| Static `memo` → `fold` promotion & Octane locale-isolated persistent memo | — | — | — | — | **Yes** |
-| Reusable inline SVG sprite deduplication (`DeduplicateSvgIcons`) | — | — | — | — | **Yes** |
-| Static `perf:audit` rules (100% PHP & Rust parity) | `0` | `16` | `16` | `16` | **`22`** |
-| Rust acceleration (`perf-audit` binary + `--plan` + `--changed` + release binaries) | — | `v0.1.0` | `v0.1.0` | `v0.1.0` | **`v0.2.0`** |
-| Livewire `--snapshot-breakdown` & CI `--save-baseline` / `--compare` gate | — | — | — | — | **Yes** |
+| Capability | `v0.2.0` | `v0.3.0` | `v0.4.0` | `v0.5.0` | `v0.6.0` | `v0.7.0` | `v0.8.0` |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| `perf:pages` & `perf:requests` deterministic profiler | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| SEO & Core Web Vitals `HtmlAuditor` + Speculation Rules / Early Hints | — | Yes | Yes | Yes | Yes | Yes | Yes |
+| Blade compiler (`compile`, `memo`, static `fold`, `@perf`/`@blaze`/`@unblaze`) | — | Yes | Yes | Yes | Yes | Yes | Yes |
+| Zero-buffer static wrapper, leaf fast-path & whitespace compaction | — | — | Yes | Yes | Yes | Yes | Yes |
+| Dynamic pass-through folding (`autoSafeFold`), `FoldManifest`, `BladeAttributeBag` | — | — | — | Yes | Yes | Yes | Yes |
+| Unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`) | — | — | — | Yes | Yes | Yes | Yes |
+| Single-file OPcache bundle (`perf:blade:warm`) & non-recursive stack elision | — | — | — | — | Yes | Yes | Yes |
+| Static `memo` → `fold` promotion & Octane locale-isolated persistent memo | — | — | — | — | Yes | Yes | Yes |
+| Reusable inline SVG sprite deduplication (`DeduplicateSvgIcons`) | — | — | — | — | Yes | Yes | Yes |
+| Static `perf:audit` rules (100% PHP & Rust parity) | `0` | `16` | `16` | `16` | `22` | `22` | **`22`** |
+| Rust acceleration (`perf-audit` binary + `--plan` + `--changed` + release binaries) | — | `v0.1.0` | `v0.1.0` | `v0.1.0` | `v0.2.0` | `v0.2.0` | **`v0.2.0`** |
+| Livewire `--snapshot-breakdown` & CI `--save-baseline` / `--compare` gate | — | — | — | — | Yes | Yes | Yes |
+| Strict `perf:blade-parity` CLI, session guard isolation & `ExternalBladeBridge` | — | — | — | — | — | Yes | **Yes** |
+| Direct CV `@props` (no `extract()`), preamble hoisting & single-echo slot elision | — | — | — | — | — | — | **Yes** |
+| Compile-time static memo keys (`10x`), PCRE2 trie HTML compactor & cached `Link` hints | — | — | — | — | — | — | **Yes** |
 
 ## Built-in Blade component optimizer
 
@@ -294,24 +311,26 @@ Use `@unblaze(scope: [...])` to keep a dynamic island inside a compile-time fold
 
 ### Three optimization tiers — when to use each
 
-See [Performance: Previous Versions vs Now](#performance-previous-versions-vs-now-v020--v060) above for full cross-version charts and isolated PHP 8.4 measurements.
+See [Performance: Previous Versions vs Now](#performance-previous-versions-vs-now-v020--v080) above for full cross-version charts and isolated PHP 8.4 measurements.
 
 | Strategy | Speedup vs Blade (`5,000` renders) | When to use |
 |---|---:|---|
 | Standard Laravel Blade | `1.0x` (baseline) | Class-based components, `$component` readers, dynamic `<x-dynamic-component>` |
-| Compiled PHP function (`compile: true`, default) | **`16.8x`** (`-94.0%` CPU) | Any anonymous component with props, `@aware`, `@class`/`@style`, `:attributes`, or slots |
-| Bounded request memo (`memo: true`) | **`44.9x`** (`-97.8%` CPU) | Repeated icons, badges, and status pills (self-closing or static slots; capped at `blade.memo_limit`, default `2048`) |
+| Compiled PHP function (`compile: true`, default) | **`16.8x`–`34x+`** (`v0.8.0`: `2.05x` faster than `v0.7.0`) | Any anonymous component with `@props` (direct CV, no `extract()`), `@aware`, `@class`/`@style`, `:attributes`, or slots |
+| Bounded request memo (`memo: true`) | **`44.9x`–`400x+`** (`v0.8.0`: `10.04x` faster static hits) | Repeated icons, badges, and status pills (self-closing or static slots; capped at `blade.memo_limit`, default `2048`) |
 | Dynamic pass-through folding (`autoSafeFold(true)`) | **`29.4x`** (`-96.6%` CPU) | UI wrappers receiving dynamic attributes/slots and echo-only `@props` |
 | Compile-time static folding (`fold: true` / `promoteStaticMemoToFold(true)`) | **`552x`** (`-99.8%` CPU) | Pure static wrappers and literal-prop UI primitives (with `@unblaze` for dynamic islands) |
 
-### Six edge cases prevented by design
+### Eight edge cases prevented by design
 
-1. **No `$app` prop shadowing:** `@props(['app'])` extracts user props before setting fallback `$app`, `$errors`, and `$__livewire` defaults.
-2. **Comment-safe `@aware` and `@props`:** Blade comments, `@verbatim`, `@php`, and `<?php` blocks are stripped before directive parsing, so mentioning `@aware` in a comment never breaks compilation.
-3. **Automatic fold safety guard:** `FoldSafetyChecker` refuses to fold components referencing `auth()`, `session()`, `request()`, `@csrf`, `$errors`, `old()`, `now()`, `today()`, `rand()`, `Str::uuid()`, `route()`, `url()`, `__()`, `DB::`, `@once`/`@push`, or Livewire tags (falls back to compiled function, or throws `UnsafeFoldException` when `blade.strict_fold` is `true`).
-4. **Isolated compiled cache:** compiled component functions write to `storage/framework/views/perf-blade/` and never touch Laravel's standard compiled view files, so direct `view('components.foo')` and `@include()` keep working.
-5. **Bounded memoization with static slots:** memoizes both self-closing and static-slot components while capping the in-memory cache (`blade.memo_limit = 2048`) and flushing state cleanly on Laravel Octane requests.
-6. **Zero global `View::composer('*')`:** resolves `@aware` via a lightweight runtime stack with fallback to Blade's `$__env`, and delegates cleanly when `livewire/blaze` is also installed (for example, with Flux UI).
+1. **Byte-for-byte compile-tier HTML parity:** incremental nested-component and nested-`<x-slot>` extraction (`BladeSlotExtractor`), conditional-slot fallback to standard Blade, `@props` `??` null fallback, non-`@props` camelCase attribute variables (`AnonymousComponent::data()` parity), compile-time `$__boundKeys` escaping on bound attributes (`@class`, `:class`, `@style`, `:attr`) without double-escaping forwarded `:attributes` or `@props`, and exact `ComponentAttributeBag` key ordering/spacing.
+2. **Safe direct CV `@props` compilation (`DirectPropsCompiler`):** verifies every component with `PhpToken::tokenize()` and automatically falls back to `extract()` whenever undeclared named slots (`$header`), self-referential RHS assignments, array `=>` reads, conditional/braceless assignments, post-`foreach` reads, `@props`/`@aware` overlaps, `$app`/`$errors` shadowing, or `@include` appear.
+3. **No `$app` prop shadowing:** `@props(['app'])` extracts user props before setting fallback `$app`, `$errors`, and `$__livewire` defaults.
+4. **Comment-safe `@aware` and `@props`:** Blade comments, `@verbatim`, `@php`, and `<?php` blocks are stripped before directive parsing, so mentioning `@aware` in a comment never breaks compilation.
+5. **Automatic fold safety guard:** `FoldSafetyChecker` refuses to fold components referencing `auth()`, `session()`, `request()`, `@csrf`, `$errors`, `old()`, `now()`, `today()`, `rand()`, `Str::uuid()`, `route()`, `url()`, `__()`, `DB::`, `@once`/`@push`, or Livewire tags (falls back to compiled function, or throws `UnsafeFoldException` when `blade.strict_fold` is `true`).
+6. **Isolated compiled cache & `view:clear` recovery:** compiled component functions write to `storage/framework/views/perf-blade/` without touching Laravel's standard compiled view files (so `view('components.foo')` and `@include()` keep working), and `BladeRuntime::compileFunction()` checks `is_file()` so long-lived workers recover cleanly after `php artisan view:clear`.
+7. **Bounded memoization with static slots & Octane isolation:** memoizes both self-closing and static-slot components while capping per-request (`blade.memo_limit = 2048`) and locale-isolated persistent (`1024`) caches and flushing state cleanly on Laravel Octane requests.
+8. **Zero global `View::composer('*')`:** resolves `@aware` via a lightweight runtime stack (elided automatically on leaf components with no `@aware` descendants or dynamic includes), preserves full `BladeProfiler` / `TraceRecorder` telemetry when observing, and delegates cleanly when `livewire/blaze` is also installed (for example, with Flux UI).
 
 ## Instant-page helpers
 
@@ -336,7 +355,7 @@ Register `Olgun\PagePerformance\Http\Middleware\AddPerformanceHints` on public r
 ],
 ```
 
-Use `AddPerformanceHints::class.':public,60'` to attach `Cache-Control: public, max-age=60, s-maxage=60, stale-while-revalidate=600`. The middleware refuses to mark a response public whenever the response sets a session cookie, contains a CSRF token (`_token` / `csrf-token`), or mounts a Livewire snapshot (`wire:snapshot`).
+Use `AddPerformanceHints::class.':60'` to attach `Cache-Control: public, max-age=60, s-maxage=60, stale-while-revalidate=120`. The formatted `Link` header is memoized across requests keyed by `page-performance.preload`, and the middleware refuses to mark a response public whenever the response sets a session cookie, contains a CSRF token (`_token` / `csrf-token`), or mounts a Livewire snapshot (`wire:snapshot`).
 
 ## Static code auditor (`perf:audit`)
 
