@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Third-party custom Blade directive fold safety (`FoldSafetyChecker`, `BladeFolder`, `BladeCompiler`):**
+  - Automatically refuses to compile-time fold components containing registered third-party `Blade::directive()` calls outside `@unblaze` (preventing per-request CSP nonces, signed component tokens, or external runtime mounts from being frozen into static HTML) and preserves `@aware` stack safety when custom directives appear inside component slots.
+
 ## 0.10.0
 
 - **Zero-`BladeSlot` raw string-slot fast-path (`BladeEscaper::isSlotEchoOnly()`, `BladeCallEmitter`, `DirectPropsCompiler`, `BladeWrapper`, `BladeRuntime::callObserved()`):**
