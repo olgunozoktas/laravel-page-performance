@@ -13,6 +13,7 @@ use Olgun\PagePerformance\MeasurableRequest;
 use Olgun\PagePerformance\PageMeasurer;
 use Olgun\PagePerformance\PageReport;
 use Olgun\PagePerformance\PageResult;
+use Olgun\PagePerformance\QueryBottleneckAnalyzer;
 use Olgun\PagePerformance\RequestSandbox;
 use Olgun\PagePerformance\Watchdog;
 use Throwable;
@@ -40,6 +41,8 @@ final class MeasureRequests extends Command
         {--repeat=5 : Timed iterations per request; the first is always discarded}
         {--only= : Substring filter on the request name}
         {--timeout=15 : Seconds one request may take before it is called a loop; 0 switches the watchdog off}
+        {--queries : Display per-request database query bottleneck breakdown (normalized SQL, timings, flags, call sites; zero raw bindings)}
+        {--slow-query-ms= : Threshold in ms above which a query is flagged SLOW (default page-performance.slow_query_ms)}
         {--open= : Open finding N in the configured editor (for terminals with no clickable links)}
         {--json : Machine-readable report}';
 
@@ -103,13 +106,26 @@ final class MeasureRequests extends Command
             requests: true,
         );
 
+        $showQueries = $this->option('queries') === true;
+        $slowQueryMs = $this->resolveSlowQueryThresholdMs();
+
         if ($this->option('json') === true) {
-            $this->line(json_encode($report->toArray(), JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            $payload = $report->toArray();
+
+            if ($showQueries) {
+                $payload['query_breakdown'] = QueryBottleneckAnalyzer::collectAcrossPages($results, $slowQueryMs);
+            }
+
+            $this->line(json_encode($payload, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
 
             return $report->everythingMeasured() ? self::SUCCESS : 2;
         }
 
         $this->render($report);
+
+        if ($showQueries) {
+            $this->renderQueryBreakdown($results, $slowQueryMs, 'request');
+        }
 
         return $report->everythingMeasured() ? self::SUCCESS : 2;
     }
