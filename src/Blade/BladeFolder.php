@@ -67,6 +67,7 @@ final class BladeFolder
         array $safe = [],
         array $unsafe = [],
         bool $hasAwareDescendants = false,
+        bool $standardEcho = true,
     ): ?string {
         $customDirectives = array_keys($this->blade->getCustomDirectives());
         $sourceKey = hash('xxh128', $source."\0".implode(',', $customDirectives));
@@ -104,7 +105,7 @@ final class BladeFolder
         }
 
         $restored = $this->restoreUnblazeBlocks($rendered, $unblazeBlocks);
-        $restored = $engine->restore($restored, $tag, $hasAwareDescendants);
+        $restored = $engine->restore($restored, $tag, $hasAwareDescendants, $standardEcho, $parsed->props);
         $restored = $this->restoreVerbatimBlocks($restored, $verbatimBlocks);
 
         $this->manifest?->recordFolded($tag->name, $path);
