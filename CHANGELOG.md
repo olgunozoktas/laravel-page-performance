@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - **Eloquent hydration, N+1 lazy-loading, Cache profiling, Read-only SQL `EXPLAIN`, `perf:doctor`, & 7 Plain-PHP Static Audit Rules (`EloquentProfiler`, `CacheProfiler`, `QueryExplainAnalyzer`, `PhpCodeRules`, `MeasurementObservers`, `DoctorCommand`):**
   - Adds non-destructive Eloquent model hydration counting & lazy-loading violation tracking (`eloquent-lazy-loading`, `model-hydration-heavy`), zero-value-retention Cache profiling (`cache-duplicate-reads`, `cache-hit-rate-low`, `cache-repeated-misses`), and read-only SQLite/MySQL/PostgreSQL `EXPLAIN` plan inspection (`--explain` on `perf:pages` & `perf:requests`, flagging `FULL-TABLE-SCAN`, `USING-FILESORT`, `USING-TEMPORARY` with `suggestIndex()`).
