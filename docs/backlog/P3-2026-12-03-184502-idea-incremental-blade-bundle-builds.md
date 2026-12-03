@@ -3,7 +3,8 @@
 Created: 2026-12-03 18:45:02
 Priority: **P3** (it speeds up a deploy step, not a request; the gain is an estimate)
 GitHub Issue: [#73](https://github.com/olgunozoktas/laravel-page-performance/issues/73)
-Tags: idea, back-end
+Tags: idea, go, back-end
+Approved: 2026-12-03
 Group: Blade optimizer
 Need: not measured: time `php artisan perf:blade:warm` twice on an application with many anonymous components, once cold and once after one component changed; the idea is worth it when the second run takes more than a few seconds.
 Status legend: `- [ ]` = to do, `- [x]` = implemented

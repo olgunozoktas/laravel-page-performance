@@ -3,7 +3,8 @@
 Created: 2026-12-03 18:45:03
 Priority: **P3** (a micro gain per skipped component; the gain is an estimate)
 GitHub Issue: [#74](https://github.com/olgunozoktas/laravel-page-performance/issues/74)
-Tags: idea, back-end
+Tags: idea, go, back-end
+Approved: 2026-12-03
 Group: Blade optimizer
 Need: not measured: add a `bin/benchmark --suite=blade` case with a view whose components sit in `@if` branches that are false, and compare the time with and without the hoisted load; the idea is worth it when the gain is more than noise (about 3%).
 Status legend: `- [ ]` = to do, `- [x]` = implemented

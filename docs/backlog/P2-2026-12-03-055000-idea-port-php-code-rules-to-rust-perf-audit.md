@@ -3,7 +3,8 @@
 GitHub Issue: [#64](https://github.com/olgunozoktas/laravel-page-performance/issues/64)
 Created: 2026-12-03 (UTC)
 Priority: **P2**
-Tags: idea, back-end, performance
+Tags: idea, go, back-end, performance
+Approved: 2026-12-03
 Group: Static auditor
 Need: measured 2026-12-03 05:00+03:00 via `php -d opcache.enable_cli=1 bin/benchmark --runs=5` — `audit.php-code-rules` took `45.623 ms` CPU (`91.25 us/op`) across 500 synthetic PHP files in pure PHP, while the Rust `perf-audit` binary currently scans only the 22 Blade/Livewire/Alpine rules and forces `RustAuditorBridge` to run a second pure-PHP pass for the 7 `PhpCodeRules` rules on every `perf:audit` invocation.
 Status legend: `- [ ]` = to do, `- [x]` = implemented
