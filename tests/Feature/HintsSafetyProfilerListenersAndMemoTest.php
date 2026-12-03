@@ -244,4 +244,14 @@ BLADE);
     expect($plain)->toBe(str_repeat('<b class="badge">New</b>', 3))
         ->and($observed)->toBe($plain)
         ->and($profiler->memoHitCount())->toBeGreaterThanOrEqual(2);
+
+    // Without a profiler, a hit comes straight from the store: a marker put there is what renders.
+    app(BladeRuntime::class)->attachProfiler(null);
+    $store = app(BladeRuntime::class)->memoStore;
+    expect($store->entries)->not->toBeEmpty();
+    foreach (array_keys($store->entries) as $key) {
+        $store->entries[$key] = '<i>from-store</i>';
+    }
+
+    expect(Blade::render('<x-hm::badge label="New" />'))->toBe('<i>from-store</i>');
 });
