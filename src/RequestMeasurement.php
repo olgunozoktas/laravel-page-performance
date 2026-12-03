@@ -14,6 +14,9 @@ final readonly class RequestMeasurement
     /**
      * @param  list<ComponentTiming>  $components
      * @param  array<string, mixed>  $bladeProfile
+     * @param  array<string, mixed>  $eloquentProfile
+     * @param  array<string, mixed>  $cacheProfile
+     * @param  list<array<string, mixed>>  $explainPlans
      */
     public function __construct(
         public int $status,
@@ -39,9 +42,15 @@ final readonly class RequestMeasurement
         public float $cpuMs = 0.0,
         public float $peakMemoryMb = 0.0,
         public ?int $precomputedCompressedBytes = null,
+        public array $eloquentProfile = [],
+        public array $cacheProfile = [],
+        public array $explainPlans = [],
     ) {}
 
-    public function finalizeRepresentative(?HtmlAuditResult $htmlAudit, int $compressedBytes): self
+    /**
+     * @param  list<array<string, mixed>>  $explainPlans
+     */
+    public function finalizeRepresentative(?HtmlAuditResult $htmlAudit, int $compressedBytes, array $explainPlans = []): self
     {
         return new self(
             status: $this->status,
@@ -61,6 +70,9 @@ final readonly class RequestMeasurement
             cpuMs: $this->cpuMs,
             peakMemoryMb: $this->peakMemoryMb,
             precomputedCompressedBytes: $compressedBytes,
+            eloquentProfile: $this->eloquentProfile,
+            cacheProfile: $this->cacheProfile,
+            explainPlans: $explainPlans,
         );
     }
 
@@ -88,6 +100,9 @@ final readonly class RequestMeasurement
             cpuMs: $this->cpuMs,
             peakMemoryMb: $this->peakMemoryMb,
             precomputedCompressedBytes: $this->precomputedCompressedBytes,
+            eloquentProfile: $this->eloquentProfile,
+            cacheProfile: $this->cacheProfile,
+            explainPlans: $this->explainPlans,
         );
     }
 
@@ -216,6 +231,9 @@ final readonly class RequestMeasurement
     public function diagnosis(?int $queryBudget, bool $budgetsApply = true, ?float $runMedianMs = null): PageDiagnosis
     {
         $audit = $this->htmlAudit ?? HtmlAuditResult::empty();
+        $lazyLoads = is_array($this->eloquentProfile['lazy_loads'] ?? null) ? count($this->eloquentProfile['lazy_loads']) : 0;
+        $hydrated = is_int($this->eloquentProfile['total_hydrated'] ?? null) ? $this->eloquentProfile['total_hydrated'] : 0;
+        $cacheDupReads = is_int($this->cacheProfile['duplicate_reads'] ?? null) ? $this->cacheProfile['duplicate_reads'] : 0;
 
         return new PageDiagnosis(
             wallMs: $this->wallMs,
@@ -241,6 +259,9 @@ final readonly class RequestMeasurement
             runMedianMs: $runMedianMs,
             htmlDefectLabels: $audit->defectLabels(),
             htmlCharacteristicLabels: $audit->characteristicLabels(),
+            lazyLoadCount: $lazyLoads,
+            hydratedModels: $hydrated,
+            cacheDuplicateReads: $cacheDupReads,
         );
     }
 }

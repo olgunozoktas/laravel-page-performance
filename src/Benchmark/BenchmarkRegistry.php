@@ -8,9 +8,11 @@ use InvalidArgumentException;
 use Olgun\PagePerformance\Benchmark\Cases\BladeAttributeBagCase;
 use Olgun\PagePerformance\Benchmark\Cases\BladeCompilationCase;
 use Olgun\PagePerformance\Benchmark\Cases\CodeAuditorCase;
+use Olgun\PagePerformance\Benchmark\Cases\EloquentCacheExplainCase;
 use Olgun\PagePerformance\Benchmark\Cases\HtmlAuditorCase;
 use Olgun\PagePerformance\Benchmark\Cases\HtmlWhitespaceCompactorCase;
 use Olgun\PagePerformance\Benchmark\Cases\PageReportCase;
+use Olgun\PagePerformance\Benchmark\Cases\PhpCodeRulesCase;
 use Olgun\PagePerformance\Benchmark\Cases\QueryBottleneckCase;
 use Olgun\PagePerformance\Benchmark\Cases\SvgSpriteDeduplicatorCase;
 use Olgun\PagePerformance\Benchmark\Cases\TraceRecorderCase;
@@ -181,9 +183,11 @@ final class BenchmarkRegistry
             new SvgSpriteDeduplicatorCase,
             new HtmlAuditorCase,
             new QueryBottleneckCase,
+            new EloquentCacheExplainCase,
             new TraceRecorderCase,
             new PageReportCase,
             new CodeAuditorCase,
+            new PhpCodeRulesCase,
         ];
     }
 
