@@ -288,8 +288,11 @@ final class BladeCompiler
             return BladeCallEmitter::emitMemoized($compiledTag, $path, $fn, $needsAwareStack, $strategy['usesThis'], $persistent, $isNestedSelf, $canHoist, $standardEcho);
         }
 
-        // Strategy 3: Direct compiled PHP function invocation.
-        return BladeCallEmitter::emitFunctionCall($compiledTag, $path, 'compiled', $needsAwareStack, $strategy['usesThis'], $isNestedSelf, $fn, null, null, $canHoist, $standardEcho);
+        // Strategy 3: Direct compiled PHP function invocation. Without an aware stack, bound
+        // non-prop attributes are sanitized at the call site and no `$__boundKeys` is passed.
+        $callSiteAttrs = $needsAwareStack ? null : CallSiteSanitization::attributesPhp($compiledTag, $strategy['parsed'], $strategy['source']);
+
+        return BladeCallEmitter::emitFunctionCall($compiledTag, $path, 'compiled', $needsAwareStack, $strategy['usesThis'], $isNestedSelf, $fn, $callSiteAttrs, $callSiteAttrs !== null ? '[]' : null, $canHoist, $standardEcho);
     }
 
     /**

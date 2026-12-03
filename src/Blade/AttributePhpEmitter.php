@@ -11,8 +11,9 @@ final readonly class AttributePhpEmitter
 {
     /**
      * @param  list<array{name: string, value: string, bound: bool, short: bool, boolean: bool, rawAttr: bool}>  $attributes
+     * @param  array<string, true>  $rawKeys  bound keys that `$escapeBound` leaves raw (the component's `@props` keys)
      */
-    public static function compile(array $attributes, bool $escapeBound = false): string
+    public static function compile(array $attributes, bool $escapeBound = false, array $rawKeys = []): string
     {
         if ($attributes === []) {
             return '[]';
@@ -36,7 +37,7 @@ final readonly class AttributePhpEmitter
             if ($attr['boolean']) {
                 $valPhp = 'true';
             } elseif ($attr['bound'] || $attr['short']) {
-                $valPhp = $escapeBound && $attr['name'] !== 'attributes' && $attr['value'] !== 'true' && ! is_numeric($attr['value'])
+                $valPhp = $escapeBound && $attr['name'] !== 'attributes' && $attr['value'] !== 'true' && ! is_numeric($attr['value']) && ! isset($rawKeys[$attr['name']])
                     ? '\\Illuminate\\View\\Compilers\\BladeCompiler::sanitizeComponentAttribute('.$attr['value'].')'
                     : $attr['value'];
             } else {
