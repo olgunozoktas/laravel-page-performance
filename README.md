@@ -199,7 +199,7 @@ Measured on the same machine (`PHP 8.4`, Apple Silicon, median of 5–7 runs aft
 | Static `memo` → `fold` promotion & Octane locale-isolated persistent memo | — | — | — | — | Yes | Yes | Yes | Yes | Yes | Yes |
 | Reusable inline SVG sprite deduplication (`DeduplicateSvgIcons`) | — | — | — | — | Yes | Yes | Yes | Yes | Yes | Yes |
 | Static `perf:audit` rules (100% PHP & Rust parity) | `0` | `16` | `16` | `16` | `22` | `22` | `22` | `22` | `22` | **`29`** |
-| Rust acceleration (`perf-audit` binary + `--plan` + `--changed` + release binaries) | — | `v0.1.0` | `v0.1.0` | `v0.1.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | **`v0.2.0`** |
+| Rust acceleration (`perf-audit` binary + `--plan` + `--changed` + release binaries) | — | `v0.1.0` | `v0.1.0` | `v0.1.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | **`v0.3.0`** |
 | Livewire `--snapshot-breakdown` & CI `--save-baseline` / `--compare` gate | — | — | — | — | Yes | Yes | Yes | Yes | Yes | Yes |
 | Strict `perf:blade-parity` CLI, session guard isolation & `ExternalBladeBridge` | — | — | — | — | — | Yes | Yes | Yes | Yes | **Yes** |
 | Direct CV `@props` (no `extract()`), preamble hoisting & single-echo slot elision | — | — | — | — | — | — | Yes | Yes | Yes | **Yes** |
@@ -428,6 +428,8 @@ bash vendor/olgunozoktas/laravel-page-performance/bin/build-rust.sh
 ```
 
 When the binary is present (or configured via `PAGE_PERFORMANCE_RUST_BIN`), both `perf:audit` and `perf:blade-plan` use it automatically (`AtomicUsize` work-stealing + buffered stdout) and fall back transparently to pure PHP if absent. Measured on a 3,178-file / 628-component Laravel + Livewire application (2026-12-01): pure PHP audited all 3,178 files across 22 rules in `262.46 ms` vs Rust in **`27.54 ms`** (`9.5x` faster, 100% parity across all 1,785 findings), and planned all 628 components in `185.36 ms` (PHP) vs **`12.28 ms`** (Rust, **`15.1x` faster**, 0 diffs).
+
+From `perf-audit` `v0.3.0`, the binary also runs the 7 plain-PHP rules (`php-query-in-loop`, `php-cache-in-loop`, `php-http-in-loop`, `php-unbounded-get`, `php-collection-count`, `php-env-outside-config`, `php-job-missing-without-relations`) with its own PHP tokenizer, so all 29 rules run in one native pass. Before, the bridge ran these 7 rules again in PHP after each Rust scan. Measured on a 2,773-file Laravel + Livewire application (2026-12-04, warm file cache, median of 7): `perf:audit` through the bridge took **`30.6 ms`** instead of `509.3 ms` (`-94%`), with the same 1,240 findings. The output matches the PHP rules in every field (file, line, rule, category, severity, message, snippet): 0 diffs across 3,400 PHP files of three code bases. An older binary still works: the JSON of `v0.3.0` says `"php_rules":true`, and without it the PHP pass runs as before. Rebuild with `bin/build-rust.sh` to get the speed.
 
 ## What it measures
 
