@@ -177,6 +177,18 @@ return [
     'parity_reset' => [],
 
     /*
+     * Extra normalizers for `perf:blade-parity`: `regex => replacement` pairs
+     * applied to both renders before the comparison, after the built-in
+     * CSRF / wire:snapshot / wire:id / nonce normalizers. Use them for markup
+     * that changes on every request, such as random element IDs:
+     *
+     *     '/\bid="widget-[A-Za-z0-9]+"/' => 'id="widget-__RANDOM__"',
+     *
+     * An entry that is not a valid regex => string pair is skipped with a warning.
+     */
+    'parity_ignore_patterns' => [],
+
+    /*
      * Built-in Blade component optimizer (compiled functions, bounded request
      * memoization, compile-time static folding with `@unblaze`).
      *

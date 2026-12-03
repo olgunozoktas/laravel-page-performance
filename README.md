@@ -278,10 +278,23 @@ Before turning the compile tier on across an application, verify that rendered p
 php artisan perf:blade-parity / /dashboard /settings
 php artisan perf:blade-parity /dashboard --as=me@example.com --host=acme.app.test
 php artisan perf:blade-parity /dashboard --ignore-whitespace
+php artisan perf:blade-parity /dashboard --ignore-whitespace --ignore-comments
 php artisan perf:blade-parity /dashboard --json
 ```
 
 The command clears compiled views between passes, renders each URL with the optimizer OFF and ON, normalizes volatile per-request tokens (`_token`, `csrf-token`, `wire:snapshot`, `wire:id`, `nonce`), and prints the exact byte offset, line number, and excerpt of the first mismatch (exit `0` when all URLs match, `1` when any URL differs). Strict byte-for-byte comparison is the default; `--ignore-whitespace` collapses inter-tag whitespace. It refuses to run in production.
+
+**Applications with `minifyWhitespace(true)`:** the minifier removes plain HTML comments (`<!-- section -->`) and inter-tag whitespace on purpose, so stock Blade and the optimizer differ on every page. Add `--ignore-comments` with `--ignore-whitespace`: it removes plain comments from both renders with the minifier's own rule and keeps the Livewire morph markers (`<!--[if BLOCK]><![endif]-->`, `<!--[endif]-->`), so a lost marker still shows as `DIFF`. When a run fails with `minifyWhitespace(true)` on and one of the two options off, the command prints this hint.
+
+**Markup that changes on every request** (for example `id="widget-{{ Str::random(6) }}"`): add `regex => replacement` pairs under `parity_ignore_patterns` in `config/page-performance.php`. The command applies them to both renders after the built-in normalizers:
+
+```php
+'parity_ignore_patterns' => [
+    '/\bid="widget-[A-Za-z0-9]+"/' => 'id="widget-__RANDOM__"',
+],
+```
+
+An entry that does not compile, or that is not a string pair, is skipped with a warning (in `--json`: `invalid_ignore_patterns`); the command never stops because of it. The JSON output also has `ignore_comments`, `minify_whitespace` and `ignore_patterns` (the count of applied patterns).
 
 **Request-state isolation between renders:** After every standard-Blade and optimized-Blade render (and between URLs in a multi-URL run), `perf:blade-parity` resets per-request state via `ParityRequestResetter`:
 
