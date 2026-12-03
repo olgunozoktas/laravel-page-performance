@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.1
 
 - **Compiled PHP-starting Blade component `ltrim()` parity (`BladeWrapper`):** applies `stripLeadingNoopPhpAndWhitespace()` and exception-safe `ltrim(ob_get_clean())` ONLY when a compiled component body starts with `<?` (e.g. `@php ... @if(...)    {{ $html }} @endif`), matching Laravel's `PhpEngine::evaluatePath()` byte-for-byte while keeping all static-starting components on the zero-buffer fast-path.
 - **Higher-precision plain-PHP static rules (`PhpCodeRules`, `PhpLoopTracker`):** ignores semi-reserved method/member names (`function for(...)`, `->for(...)`, `::while(...)`), terminates `do { ... } while (...);` and braceless loop headers cleanly on `;`, allows batched chunk writes (`foreach (array_chunk(...) as $chunk)` with `insert`/`upsert`), and restricts `php-unbounded-get` to empty or array-literal `::all()` calls on model-eligible classes.
