@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Olgun\PagePerformance\Blade\BladeAttributeBag;
 use Olgun\PagePerformance\Blade\BladeRuntime;
 use Olgun\PagePerformance\Console\CheckBladeParity;
@@ -322,9 +323,9 @@ it('applies parity_ignore_patterns to random IDs, skips invalid entries, and sti
         '/ok/' => ['not-a-string'],
     ]);
 
-    Route::get('/parity-random-id', fn (): string => '<div id="widget-'.\Illuminate\Support\Str::random(6).'">Same</div>');
+    Route::get('/parity-random-id', fn (): string => '<div id="widget-'.Str::random(6).'">Same</div>');
 
-    Route::get('/parity-random-id-diff', fn (): string => '<div id="widget-'.\Illuminate\Support\Str::random(6).'">'
+    Route::get('/parity-random-id-diff', fn (): string => '<div id="widget-'.Str::random(6).'">'
         .(PagePerformance::isEnabled() ? 'Optimized' : 'Blade').'</div>');
 
     expect(Artisan::call('perf:blade-parity', ['urls' => ['/parity-random-id'], '--json' => true]))->toBe(0);
