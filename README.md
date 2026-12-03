@@ -45,40 +45,19 @@ benchmark written to make a point.
 
 From [Packagist](https://packagist.org/packages/olgunozoktas/laravel-page-performance):
 
-**Recommended two-package setup (clean production `require` vs dev/CI `require-dev`):**
-
-```bash
-composer require olgunozoktas/laravel-blade-optimizer        # lean production Blade/HTML runtime
-composer require --dev olgunozoktas/laravel-page-performance # dev & CI profiler, Rust auditor, flame chart
-```
-
-When both packages are installed, `laravel-page-performance` detects `olgunozoktas/laravel-blade-optimizer` automatically via `ExternalBladeBridge` — skipping duplicate Blade compilation, mirroring any legacy `PagePerformance::optimize()` config, and attaching `/_perf/profiler` and `perf:pages` span tracing transparently.
-
-**All-in-one single-package setup (still fully supported):**
-
 ```bash
 composer require olgunozoktas/laravel-page-performance
 php artisan vendor:publish --tag=page-performance-config
 ```
 
-Install it as a regular dependency only if you enable the built-in Blade optimizer without `laravel-blade-optimizer`. The runtime optimizer registers zero profiling listeners in production, and `perf:pages` and `perf:requests` refuse to run in production.
+Install as a regular dependency when you enable the built-in Blade optimizer, or with `--dev` if you only use the profiler and static auditor in local/CI. The runtime optimizer registers zero profiling listeners in production, and `perf:pages` and `perf:requests` refuse to run in production.
 
 Livewire is **optional**. Without it you get every page-level metric, the Blade optimizer, HTML SEO/CWV checks, and `perf:audit`; with it you also get per-component Livewire render timing and snapshot payload bytes.
 
-### Which package includes what?
+### Included Capabilities
 
-Both packages ship the **exact same production Blade optimizer and instant-page HTML runtime** (`v0.10.1` / `v0.4.1`). Splitting lets you keep dev/CI profiling tools out of production `vendor/`:
-
-| Capability | `laravel-page-performance` | `laravel-blade-optimizer` |
-|---|:---:|:---:|
-| Direct CV `@props` compiler (no `extract()`), preamble hoisting, single-echo slot `ob_start()` elision | **Yes** | **Yes** |
-| Fast `EncodedHtmlEscaper`, zero-`BladeSlot` string slots, multi-key bagless `BladeAttributeRenderer`, inline 1-prop scalar memo | **Yes** | **Yes** |
-| `View::share()` parity in `BladeWrapper` fallback, compile-time static memo keys, `memoFetchFor()`, Octane `persistentMemo()` | **Yes** | **Yes** |
-| Dynamic pass-through folding (`autoSafeFold`), `@unblaze`, `FoldManifest`, collection-free `BladeAttributeBag` | **Yes** | **Yes** |
-| Single-file OPcache bundle (`perf:blade:warm` / `blade:warm`) & non-recursive stack elision | **Yes** | **Yes** |
-| Compile-time HTML compaction (`BladeWhitespaceCompactor`), `DeduplicateSvgIcons`, `AddPerformanceHints`, Speculation Rules | **Yes** | **Yes** |
-| `perf:pages` / `perf:requests` (`--queries` SQL bottlenecks), `perf:benchmark`, `perf:blade-parity`, `perf:blade-plan`, 22-rule PHP/Rust `perf:audit` | **Yes** | — (`require-dev`) |
-| Unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`) & `ExternalBladeBridge` | **Yes** | — (`BladeTracer` hook) |
+- **Production Blade & HTML Runtime:** direct CV `@props` compiler (no `extract()`), preamble hoisting, single-echo slot `ob_start()` elision, fast `EncodedHtmlEscaper`, zero-`BladeSlot` string slots, multi-key bagless `BladeAttributeRenderer`, inline 1-prop scalar memo, `View::share()` parity, dynamic pass-through folding (`autoSafeFold`), `@unblaze`, `FoldManifest`, collection-free `BladeAttributeBag`, single-file OPcache bundle (`perf:blade:warm`), compile-time HTML compaction (`BladeWhitespaceCompactor`), `DeduplicateSvgIcons`, `AddPerformanceHints`, and Speculation Rules.
+- **Profiling, Audits & Benchmarks:** `perf:pages` / `perf:requests` (`--queries`, `--explain`), `perf:doctor`, `perf:benchmark`, `perf:blade-parity`, `perf:blade-plan`, PHP/Rust `perf:audit`, and the unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`).
 
 ## Performance: Previous Versions vs Now (`v0.2.0` → `v0.10.0`)
 

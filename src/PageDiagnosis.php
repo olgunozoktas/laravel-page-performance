@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance;
 
+use Olgun\PagePerformance\Cache\CacheProfiler;
+use Olgun\PagePerformance\Eloquent\EloquentProfiler;
+
 /**
  * One page's measurements, turned into labels that name a fix.
  *
@@ -142,6 +145,9 @@ final readonly class PageDiagnosis
         public array $htmlDefectLabels = [],
         /** @var list<string> */
         public array $htmlCharacteristicLabels = [],
+        public int $lazyLoadCount = 0,
+        public int $hydratedModels = 0,
+        public int $cacheDuplicateReads = 0,
     ) {}
 
     /**
@@ -159,6 +165,18 @@ final readonly class PageDiagnosis
 
         if ($this->nPlusOneShapes > 0) {
             $labels[] = 'n-plus-one';
+        }
+
+        if ($this->lazyLoadCount > 0) {
+            $labels[] = 'lazy-loading';
+        }
+
+        if ($this->hydratedModels > EloquentProfiler::configuredHydrationThreshold()) {
+            $labels[] = 'model-hydration-heavy';
+        }
+
+        if ($this->cacheDuplicateReads > CacheProfiler::configuredDuplicateThreshold()) {
+            $labels[] = 'cache-duplicate-reads';
         }
 
         if ($this->budgetsApply && $this->queryBudget !== null && $this->queries > $this->queryBudget) {
@@ -232,6 +250,9 @@ final readonly class PageDiagnosis
         'runaway',
         'repeated-query',
         'n-plus-one',
+        'lazy-loading',
+        'model-hydration-heavy',
+        'cache-duplicate-reads',
         'query-heavy',
         'vendor-bound',
         'payload-heavy',

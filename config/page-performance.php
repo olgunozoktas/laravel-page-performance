@@ -66,6 +66,18 @@ return [
     'slow_query_ms' => (float) env('PAGE_PERFORMANCE_SLOW_QUERY_MS', 50.0),
 
     /*
+     * Maximum hydrated Eloquent models per request before flagging
+     * `model-hydration-heavy` (bulk data fetch / missing select/pagination).
+     */
+    'hydration_threshold' => (int) env('PAGE_PERFORMANCE_HYDRATION_THRESHOLD', 500),
+
+    /*
+     * Maximum redundant same-key cache reads in a single request before
+     * flagging `cache-duplicate-reads` (use `Cache::memo()`).
+     */
+    'cache_duplicate_threshold' => (int) env('PAGE_PERFORMANCE_CACHE_DUPLICATE_THRESHOLD', 3),
+
+    /*
      * Which editor a clickable `where` link should open.
      *
      * phpstorm · idea · vscode · cursor · sublime · textmate · zed · file

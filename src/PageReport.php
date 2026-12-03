@@ -194,6 +194,8 @@ final readonly class PageReport
     {
         $blade = [];
         $resources = [];
+        $eloquent = [];
+        $cache = [];
 
         foreach ($this->sortedResults as $result) {
             $run = $result->representative();
@@ -208,6 +210,14 @@ final readonly class PageReport
                 $blade[$label] = $run->bladeProfile;
             }
 
+            if ($run->eloquentProfile !== []) {
+                $eloquent[$label] = $run->eloquentProfile;
+            }
+
+            if ($run->cacheProfile !== []) {
+                $cache[$label] = $run->cacheProfile;
+            }
+
             if ($run->cpuMs > 0.0 || $run->peakMemoryMb > 0.0) {
                 $resources[$label] = [
                     'cpu_ms' => round($run->cpuMs, 2),
@@ -218,7 +228,7 @@ final readonly class PageReport
 
         $plain = new EditorLink(null, '', false);
 
-        return [
+        $data = [
             'conditions' => $this->conditions(),
             'opcache_warning' => $this->opcacheWarning(),
             'load_warning' => $this->loadWarning(),
@@ -232,6 +242,16 @@ final readonly class PageReport
             'resources' => $resources,
             'skipped' => array_map(static fn (MeasurableRoute $r): array => ['route' => $r->name, 'reason' => $r->skipReason], $this->skipped),
         ];
+
+        if ($eloquent !== []) {
+            $data['eloquent'] = $eloquent;
+        }
+
+        if ($cache !== []) {
+            $data['cache'] = $cache;
+        }
+
+        return $data;
     }
 
     private function opcacheState(): OpcacheState

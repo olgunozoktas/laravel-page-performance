@@ -73,12 +73,12 @@ final readonly class CodeAuditor
         $isBlade = str_ends_with($relativePath, '.blade.php');
         $inPhpClass = str_contains($source, 'extends Component');
 
-        // Fast O(1) skip for plain PHP classes (controllers, models, jobs, migrations).
+        // Plain PHP application classes (controllers, models, jobs, services) run PhpCodeRules.
         if (! $isBlade && ! $inPhpClass) {
-            return [];
+            return PhpCodeRules::scan($relativePath, $source);
         }
 
-        $findings = [];
+        $findings = ! $isBlade ? PhpCodeRules::scan($relativePath, $source) : [];
         $isComponentFile = $isBlade && (str_contains($relativePath, 'views/components/') || str_starts_with($relativePath, 'components/'));
         $isLivewire = $inPhpClass || str_contains($source, 'wire:');
         $lines = null;

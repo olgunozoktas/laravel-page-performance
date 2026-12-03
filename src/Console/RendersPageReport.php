@@ -203,4 +203,69 @@ trait RendersPageReport
         );
         $this->table([$firstColumn, 'runs', 'total ms', 'max ms', 'flags', 'sql', 'where'], $rows);
     }
+
+    /**
+     * Collect read-only `EXPLAIN` plans across measured pages/requests for `--json`.
+     *
+     * @param  list<PageResult>  $results
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function collectExplainPlans(array $results): array
+    {
+        $plans = [];
+
+        foreach ($results as $result) {
+            $run = $result->representative();
+
+            if ($run !== null && $run->explainPlans !== []) {
+                $plans[$result->route->label()] = $run->explainPlans;
+            }
+        }
+
+        return $plans;
+    }
+
+    /**
+     * Render read-only SQL `EXPLAIN` findings (full table scans, filesorts, index hints).
+     *
+     * @param  list<PageResult>  $results
+     */
+    private function renderExplainPlans(array $results, string $firstColumn = 'page'): void
+    {
+        $plansByPage = $this->collectExplainPlans($results);
+        $this->newLine();
+
+        if ($plansByPage === []) {
+            $this->components->info('No SELECT queries were explained during the measured runs.');
+
+            return;
+        }
+
+        $rows = [];
+
+        foreach ($plansByPage as $page => $plans) {
+            foreach ($plans as $plan) {
+                /** @var list<string> $flags */
+                $flags = is_array($plan['flags'] ?? null) ? $plan['flags'] : [];
+                $sql = is_string($plan['sql'] ?? null) ? $plan['sql'] : '';
+                $summary = is_string($plan['plan_summary'] ?? null) ? $plan['plan_summary'] : '';
+                $hint = is_string($plan['index_suggestion'] ?? null) ? $plan['index_suggestion'] : '-';
+
+                $rows[] = [
+                    $page,
+                    sprintf('%.2f', is_numeric($plan['ms'] ?? null) ? (float) $plan['ms'] : 0.0),
+                    $flags === [] ? 'INDEXED' : implode(', ', $flags),
+                    Str::limit($sql, 65),
+                    Str::limit($summary, 45),
+                    Str::limit($hint, 45),
+                ];
+            }
+        }
+
+        $this->components->twoColumnDetail(
+            '<options=bold>Read-Only SQL EXPLAIN Plans</>',
+            sprintf('%d SELECT plan(s) analyzed', count($rows)),
+        );
+        $this->table([$firstColumn, 'ms', 'flags', 'sql', 'plan', 'index advice'], $rows);
+    }
 }
