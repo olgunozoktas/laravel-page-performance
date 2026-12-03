@@ -1,6 +1,10 @@
 mod blade_parse;
 mod extra_rules;
 mod matchers;
+mod php_lexer;
+mod php_loop_tracker;
+mod php_rules;
+mod php_text;
 mod planner;
 mod rules;
 mod scanner;
@@ -16,7 +20,7 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
 
     if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
-        eprintln!("Usage: perf-audit <path> [--category blade|livewire|alpine|cwv] [--files-from <file>]");
+        eprintln!("Usage: perf-audit <path> [--category blade|livewire|alpine|cwv|database|cache|network|config|queue] [--files-from <file>]");
         eprintln!("       perf-audit --plan <dir...> [--base <base_path>]");
         process::exit(if args.is_empty() { 2 } else { 0 });
     }
@@ -72,8 +76,10 @@ fn main() {
     let mut out = BufWriter::new(stdout.lock());
     let _ = write!(
         out,
-        "{{\"engine\":\"rust\",\"files\":{},\"elapsed_ms\":{:.2},\"findings\":[",
-        file_count, elapsed_ms
+        "{{\"engine\":\"rust\",\"version\":\"{}\",\"php_rules\":true,\"files\":{},\"elapsed_ms\":{:.2},\"findings\":[",
+        env!("CARGO_PKG_VERSION"),
+        file_count,
+        elapsed_ms
     );
 
     for (idx, f) in findings.iter().enumerate() {

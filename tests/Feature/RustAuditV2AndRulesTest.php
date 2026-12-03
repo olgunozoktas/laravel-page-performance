@@ -145,3 +145,119 @@ BLADE);
             ->expectsOutputToContain('"engine": "rust"');
     }
 });
+
+it('runs the 7 PhpCodeRules rules natively in Rust with 0 diffs in every field', function (): void {
+    $bridge = RustAuditorBridge::fromConfig();
+
+    if (! $bridge->available()) {
+        $this->markTestSkipped('The perf-audit binary is not built (bin/build-rust.sh).');
+    }
+
+    File::ensureDirectoryExists($this->auditDir.'/app/Services');
+    File::ensureDirectoryExists($this->auditDir.'/app/Jobs');
+    File::ensureDirectoryExists($this->auditDir.'/app/Http/Controllers');
+
+    File::put($this->auditDir.'/app/Services/SyncService.php', <<<'PHP'
+<?php
+namespace App\Services;
+class SyncService {
+    public function for($x) { return User::find($x); }
+    public function run(array $ids, array $rows): void {
+        do { $i++; } while ($i < 3);
+        foreach ($ids as $id) {
+            User::find($id);
+            Cache::get("k:$id");
+            Http::post('https://example.test', ['id' => $id]);
+            $user->save();
+            $s = "x {$user->refresh()} y";
+        }
+        foreach (array_chunk($rows, 500) as $chunk) {
+            DB::table('items')->insert($chunk);
+            DB::table('items')->where('a', 1)->delete();
+        }
+        foreach ($ids as $id) $id->update();
+        $q->for(1)->first();
+        $json = <<<JSON
+            {"id": {$ids[0]}}
+            JSON;
+        $key = env('SYNC_KEY');
+    }
+}
+PHP);
+
+    File::put($this->auditDir.'/app/Http/Controllers/OrderController.php', <<<'PHP'
+<?php
+namespace App\Http\Controllers;
+class OrderController extends Controller {
+    public function index() {
+        $all = Order::all();
+        $count = Order::all()->count();
+        $open = $query->get()->count();
+        $cfg = Arr::all($x);
+        $cols = Order::all($columns);
+        foreach ($rows as $row) { $s = "{$row}}"; $row->save(); }
+    }
+}
+PHP);
+
+    File::put($this->auditDir.'/app/Jobs/SendReport.php', <<<'PHP'
+<?php
+namespace App\Jobs;
+class SendReport implements ShouldQueue {
+    use Dispatchable, SerializesModels;
+}
+PHP);
+
+    $key = static fn ($f): string => implode('|', [$f->file, $f->line, $f->rule, $f->category, $f->severity, $f->message, $f->snippet]);
+    $php = array_map($key, $bridge->scan($this->auditDir, null, 'php')['findings']);
+    $rust = $bridge->scan($this->auditDir, null, 'rust');
+    $rustKeys = array_map($key, $rust['findings']);
+    $phpRules = array_values(array_filter($rustKeys, static fn (string $k): bool => str_contains($k, '|php-')));
+
+    expect($rust['engine'])->toBe('rust')
+        ->and($rustKeys)->toBe($php)
+        ->and(array_map(static fn (string $k): string => implode(':', array_slice(explode('|', $k), 0, 3)), $phpRules))->toBe([
+            'app/Http/Controllers/OrderController.php:5:php-unbounded-get',
+            'app/Http/Controllers/OrderController.php:6:php-collection-count',
+            'app/Http/Controllers/OrderController.php:7:php-collection-count',
+            'app/Jobs/SendReport.php:4:php-job-missing-without-relations',
+            'app/Services/SyncService.php:8:php-query-in-loop',
+            'app/Services/SyncService.php:9:php-cache-in-loop',
+            'app/Services/SyncService.php:10:php-http-in-loop',
+            'app/Services/SyncService.php:11:php-query-in-loop',
+            'app/Services/SyncService.php:12:php-query-in-loop',
+            'app/Services/SyncService.php:16:php-query-in-loop',
+            'app/Services/SyncService.php:23:php-env-outside-config',
+        ]);
+
+    // A single file as the scan root keeps its full path, as CodeAuditor writes it.
+    $single = $this->auditDir.'/app/Services/SyncService.php';
+    $phpSingle = array_map($key, $bridge->scan($single, null, 'php')['findings']);
+
+    expect(array_map($key, $bridge->scan($single, null, 'rust')['findings']))->toBe($phpSingle)
+        ->and($phpSingle[0])->toStartWith($single.'|');
+});
+
+it('skips the PHP rules pass only when the binary reports php_rules', function (): void {
+    File::put($this->auditDir.'/app/Livewire/Settings.php', "<?php\n\$key = env('APP_KEY');\n");
+
+    $fakeBinary = function (string $name, string $json): string {
+        $path = $this->auditDir.'/'.$name;
+        File::put($path, "#!/bin/sh\necho '".$json."'\n");
+        chmod($path, 0755);
+
+        return $path;
+    };
+
+    $oldBinary = $fakeBinary('perf-audit-0.2', '{"engine":"rust","files":1,"elapsed_ms":1,"findings":[]}');
+    $newBinary = $fakeBinary('perf-audit-0.3', '{"engine":"rust","version":"0.3.0","php_rules":true,"files":1,"elapsed_ms":1,"findings":[]}');
+
+    $old = (new RustAuditorBridge($oldBinary))->scan($this->auditDir);
+    $new = (new RustAuditorBridge($newBinary))->scan($this->auditDir);
+
+    expect($old['engine'])->toBe('rust')
+        ->and(array_column($old['findings'], 'rule'))->toBe(['php-env-outside-config'])
+        ->and($new['engine'])->toBe('rust')
+        ->and($new['findings'])->toBe([])
+        ->and($new)->not->toHaveKey('php_rules');
+});

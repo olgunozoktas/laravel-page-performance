@@ -28,7 +28,7 @@ php artisan perf:blade-plan --detail                        # classify fold / me
 - Always run `php -d opcache.enable_cli=1` on a quiet machine (`uptime` load below CPU core count) before acting on millisecond columns.
 - Run `perf:blade-parity` on representative public and signed-in routes before turning on the Blade compile tier. Strict byte-for-byte mode is the default; add `--ignore-whitespace` only when whitespace compaction is enabled.
 - Set `page-performance.guard` (default `'web'`, env `PAGE_PERFORMANCE_GUARD`) to the app's session guard when signing in with `--as=`. `SessionGuardHelper` resolves the session key from that guard and resets `Auth::forgetGuards()` between pages so token-guard API routes never break later web pages.
-- Build the optional zero-dependency Rust engine (`bash vendor/olgunozoktas/laravel-page-performance/bin/build-rust.sh`) for large repositories: `27.54 ms` vs `262.46 ms` PHP (`9.5x`) on 3,178 files and `12.28 ms` vs `185.36 ms` PHP (`15.1x`) on 628 components with 0 diffs (measured 2026-12-01).
+- Build the optional zero-dependency Rust engine (`bash vendor/olgunozoktas/laravel-page-performance/bin/build-rust.sh`) for large repositories: `27.54 ms` vs `262.46 ms` PHP (`9.5x`) on 3,178 files and `12.28 ms` vs `185.36 ms` PHP (`15.1x`) on 628 components with 0 diffs (measured 2026-12-01). From `v0.3.0` the binary also runs the 7 plain-PHP rules: `perf:audit` took `30.6 ms` instead of `509.3 ms` on 2,773 files (measured 2026-12-04).
 
 Read [references/defects-and-gates.md](references/defects-and-gates.md) for the complete defect vocabulary, 22 static rules, CI baseline rules, and honest limits.
 
