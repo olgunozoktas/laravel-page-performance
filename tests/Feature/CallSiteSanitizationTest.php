@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\File;
+use Illuminate\View\ComponentAttributeBag;
 use Olgun\PagePerformance\Blade\BladeCompiler;
 use Olgun\PagePerformance\Blade\BladeRuntime;
 use Olgun\PagePerformance\PagePerformance;
@@ -79,14 +80,14 @@ it('sanitizes bound non-prop keys at the call site, passes no bound keys, and ke
         ->and($php)->toContain("'class' => \\Illuminate\\View\\Compilers\\BladeCompiler::sanitizeComponentAttribute(\$cls)")
         ->and($php)->toContain("'label' => \$name, 'data-tone' => \$tone")
         ->and($php)->not->toContain("'label' => true")
-        ->and($php)->toContain(", [], null); } else {");
+        ->and($php)->toContain(', [], null); } else {');
 });
 
 it('keeps the general bound-key path for a forward, a repeated key, and a component without @props', function (): void {
     File::put($this->compDir.'/badge.blade.php', CALLSITE_BADGE);
     File::put($this->compDir.'/plain.blade.php', '<em {{ $attributes }}>{{ $title }}</em>');
 
-    $data = ['name' => 'A&B', 'title' => '<i>x</i>', 'cls' => 'c"d', 'bag' => new \Illuminate\View\ComponentAttributeBag(['data-x' => 'y&z'])];
+    $data = ['name' => 'A&B', 'title' => '<i>x</i>', 'cls' => 'c"d', 'bag' => new ComponentAttributeBag(['data-x' => 'y&z'])];
 
     foreach ([
         '<x-cs::badge :label="$name" :attributes="$bag" :title="$title" />',
@@ -104,7 +105,7 @@ it('keeps the general bound-key path for a forward, a repeated key, and a compon
 it('keeps the general path for a call that spreads {{ $attributes }}', function (): void {
     File::put($this->compDir.'/badge.blade.php', CALLSITE_BADGE);
 
-    $bag = new \Illuminate\View\ComponentAttributeBag(['id' => 'q1', 'data-x' => 'y']);
+    $bag = new ComponentAttributeBag(['id' => 'q1', 'data-x' => 'y']);
 
     [, , $php] = renderCallSiteBothModes(
         $this->compDir,
