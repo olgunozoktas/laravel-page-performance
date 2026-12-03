@@ -6,6 +6,7 @@ namespace Olgun\PagePerformance\Http\Middleware;
 
 use Closure;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\HeaderBag;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -34,11 +35,15 @@ final class AddPerformanceHints
     /** Symfony's computed defaults when the app set no `Cache-Control` of its own. */
     private const array DEFAULT_CACHE_CONTROL = ['no-cache, private', 'private, must-revalidate'];
 
+    /** @var (Closure(HeaderBag): mixed)|false|null null: not built yet; false: this Symfony release has no raw directives */
+    private static Closure|false|null $rawCacheControlReader = null;
+
     public static function flushState(): void
     {
         self::$cachedPreloads = null;
         self::$cachedLinkHeader = '';
         self::$autoEarlyHintsCache = [];
+        self::$rawCacheControlReader = null;
     }
 
     /**
@@ -282,19 +287,60 @@ final class AddPerformanceHints
 
     /**
      * True when the app set its own `private`, `no-store` or `no-cache` policy.
-     * Symfony's computed defaults (no policy set) do not count. A bare `no-cache` computes to the same string as
-     * the default (`no-cache, private`), so it cannot be told apart: apps opt out with `no-store` or `private`.
+     * Reads the raw directives that the app set (Symfony keeps them apart from the computed header), so a bare
+     * `no-cache` counts, although it computes to the same string as Symfony's default (`no-cache, private`).
+     * When a Symfony release no longer has the raw directives, Symfony's computed defaults count as "no policy",
+     * and a bare `no-cache` cannot be told apart from them.
      */
     private static function hasAppCachePolicy(Response $response): bool
     {
-        $current = (string) $response->headers->get('Cache-Control', '');
+        $raw = self::rawCacheControl($response->headers);
 
-        if ($current === '' || in_array($current, self::DEFAULT_CACHE_CONTROL, true)) {
+        if ($raw === []) {
             return false;
+        }
+
+        if ($raw === null) {
+            $current = (string) $response->headers->get('Cache-Control', '');
+
+            if ($current === '' || in_array($current, self::DEFAULT_CACHE_CONTROL, true)) {
+                return false;
+            }
         }
 
         return $response->headers->hasCacheControlDirective('private')
             || $response->headers->hasCacheControlDirective('no-store')
             || $response->headers->hasCacheControlDirective('no-cache');
+    }
+
+    /**
+     * The Cache-Control directives that the app set itself, without Symfony's computed additions,
+     * or null when this Symfony release does not keep them in `HeaderBag::$cacheControl`.
+     *
+     * @return array<array-key, mixed>|null
+     */
+    private static function rawCacheControl(HeaderBag $headers): ?array
+    {
+        if (self::$rawCacheControlReader === false) {
+            return null;
+        }
+
+        if (self::$rawCacheControlReader === null) {
+            if (! property_exists(HeaderBag::class, 'cacheControl')) {
+                self::$rawCacheControlReader = false;
+
+                return null;
+            }
+
+            self::$rawCacheControlReader = Closure::bind(
+                static fn (HeaderBag $bag): mixed => $bag->cacheControl,
+                null,
+                HeaderBag::class,
+            );
+        }
+
+        $raw = (self::$rawCacheControlReader)($headers);
+
+        return is_array($raw) ? $raw : null;
     }
 }

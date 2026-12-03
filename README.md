@@ -391,7 +391,7 @@ Use `AddPerformanceHints::class.':60'` to attach `Cache-Control: public, max-age
 - the request has an `Authorization` header (or HTTP basic auth), or its session holds a Laravel login key (`login_*`);
 - the app already set its own `private`, `no-store` or `no-cache` policy on the response.
 
-Limit: a bare `Cache-Control: no-cache` produces the same header string as Symfony's default (`no-cache, private`), so the middleware cannot tell it apart. To opt a route out, set `no-store` or `private`.
+The middleware reads the directives that the app set itself (Symfony keeps them apart from the computed header), so a bare `Cache-Control: no-cache` is kept, although its computed header equals Symfony's default (`no-cache, private`). If a future Symfony release no longer keeps those raw directives, the middleware falls back to the computed header, and a bare `no-cache` then looks like the default: set `no-store` or `private` to opt a route out on every Symfony release.
 
 With `page-performance.auto_early_hints` on, the middleware reads the high-priority LCP image, stylesheets and font preloads from the first response of each route, and memoizes the `Link` header by **host and path** (at most 256 routes). Two hosts (tenants, host-based locales) never share one header.
 
