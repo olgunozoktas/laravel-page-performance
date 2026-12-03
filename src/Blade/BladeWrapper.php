@@ -109,7 +109,7 @@ final class BladeWrapper
             $out .= "\$__env = \$__perfBlade->env();\n";
         }
 
-        $standardEcho = $this->blade->compileString('{{ $__x }}') === '<?php echo e($__x); ?>';
+        $standardEcho = ParentEchoOptimizer::isStandardEcho($this->blade);
         $slotIsRawString = false;
 
         if ($useDirectProps) {

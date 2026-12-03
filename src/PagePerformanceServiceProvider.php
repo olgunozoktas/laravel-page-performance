@@ -22,6 +22,7 @@ use Olgun\PagePerformance\Blade\BladeRuntime;
 use Olgun\PagePerformance\Blade\ComponentResolver;
 use Olgun\PagePerformance\Blade\ExternalBladeBridge;
 use Olgun\PagePerformance\Blade\FoldManifest;
+use Olgun\PagePerformance\Blade\FragmentCacheStore;
 use Olgun\PagePerformance\Blade\SpeculationRules;
 use Olgun\PagePerformance\Console\AuditPerformance;
 use Olgun\PagePerformance\Console\CheckBladeParity;
@@ -137,6 +138,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             $this->registerBladeDirectives();
             $this->registerBladePrecompiler();
             $this->registerFoldInvalidationWatcher();
+            $this->app->make(BladeCompiler::class)->syncEchoOptimizer();
         }
 
         $this->registerDebugTracer();
@@ -197,6 +199,16 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             $bladeConfig->persistentMemo(true);
         }
 
+        if (! config()->boolean('page-performance.blade.optimize_echoes', true)) {
+            $bladeConfig->optimizeEchoes(false);
+        }
+
+        if (config()->boolean('page-performance.blade.fragment_cache', true)) {
+            FragmentCacheStore::enable();
+        } else {
+            FragmentCacheStore::disable();
+        }
+
         if (config()->boolean('page-performance.blade.debug', false)) {
             $bladeConfig->debug(true);
         }
@@ -239,6 +251,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
     private function registerBladeDirectives(): void
     {
         Blade::directive('perf', static fn (): string => '');
+        FragmentCacheStore::registerDirectives();
 
         Blade::directive('perfSpeculationRules', static function (string $expression): string {
             $expr = trim($expression);

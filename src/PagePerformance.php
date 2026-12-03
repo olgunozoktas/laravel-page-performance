@@ -9,6 +9,7 @@ use Olgun\PagePerformance\Blade\BladeConfig;
 use Olgun\PagePerformance\Blade\BladeRuntime;
 use Olgun\PagePerformance\Blade\ExternalBladeBridge;
 use Olgun\PagePerformance\Blade\FoldManifest;
+use Olgun\PagePerformance\Blade\FragmentCacheStore;
 use Olgun\PagePerformance\Trace\TraceRecorder;
 
 /**
@@ -92,6 +93,18 @@ final class PagePerformance
         self::optimize()->persistentMemo($enabled);
     }
 
+    public static function optimizeEchoes(bool $enabled = true): void
+    {
+        ExternalBladeBridge::optimizeEchoes($enabled);
+        self::optimize()->optimizeEchoes($enabled);
+
+        if (! ExternalBladeBridge::isInstalled()) {
+            /** @var BladeCompiler $compiler */
+            $compiler = app(BladeCompiler::class);
+            $compiler->syncEchoOptimizer();
+        }
+    }
+
     /**
      * Enable local/debug unified Blade + SQL + Memory flame-chart tracing.
      */
@@ -133,5 +146,7 @@ final class PagePerformance
             $recorder = app(TraceRecorder::class);
             $recorder->reset();
         }
+
+        FragmentCacheStore::flushState();
     }
 }
