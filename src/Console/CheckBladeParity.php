@@ -17,8 +17,9 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Renders one or more URLs with the Blade optimizer OFF (standard Blade) and ON,
- * normalizes volatile per-request tokens (CSRF, Livewire snapshot/id, nonces),
- * and reports the exact first byte difference of every page.
+ * normalizes volatile per-request tokens (CSRF, Livewire snapshot/id, nonces,
+ * plus the app's `parity_ignore_patterns`), and reports the exact first byte
+ * difference of every page.
  */
 final class CheckBladeParity extends Command
 {
@@ -27,6 +28,7 @@ final class CheckBladeParity extends Command
         {--as= : Sign in as this local user (id or email) through the configured session guard}
         {--host= : Request host (for multi-tenant apps)}
         {--ignore-whitespace : Collapse inter-tag whitespace differences (default is strict byte-for-byte)}
+        {--ignore-comments : Remove plain HTML comments; keep Livewire <!--[if ...]--> and <!--[endif]--> markers}
         {--json : Machine-readable JSON output}';
 
     protected $description = 'Compare rendered HTML byte-for-byte between standard Blade and the Blade optimizer';
@@ -55,6 +57,9 @@ final class CheckBladeParity extends Command
             ? $hostOption
             : (is_string($configuredHost) && $configuredHost !== '' ? $configuredHost : null);
         $ignoreWhitespace = $this->option('ignore-whitespace') === true;
+        $ignoreComments = $this->option('ignore-comments') === true;
+        $minifyWhitespace = PagePerformance::optimize()->shouldMinifyWhitespace();
+        $ignorePatterns = ParityIgnorePatterns::fromConfig(config('page-performance.parity_ignore_patterns', []));
 
         $wasEnabled = PagePerformance::isEnabled();
         $defaultGuard = Auth::getDefaultDriver();
@@ -75,8 +80,8 @@ final class CheckBladeParity extends Command
                 $this->clearViewCaches();
                 [$optStatus, $optRaw] = $this->renderUrl($path, $host, $actor, $defaultGuard, $resetter);
 
-                $bladeNorm = self::normalizeHtml($bladeRaw, $ignoreWhitespace);
-                $optNorm = self::normalizeHtml($optRaw, $ignoreWhitespace);
+                $bladeNorm = self::normalizeHtml($bladeRaw, $ignoreWhitespace, $ignoreComments, $ignorePatterns->valid);
+                $optNorm = self::normalizeHtml($optRaw, $ignoreWhitespace, $ignoreComments, $ignorePatterns->valid);
 
                 $equal = $bladeStatus === $optStatus && $bladeNorm === $optNorm;
                 $diff = $equal ? null : self::firstDiff($bladeNorm, $optNorm);
@@ -112,22 +117,44 @@ final class CheckBladeParity extends Command
             $this->line(json_encode([
                 'passed' => $passed,
                 'ignore_whitespace' => $ignoreWhitespace,
+                'ignore_comments' => $ignoreComments,
+                'minify_whitespace' => $minifyWhitespace,
+                'ignore_patterns' => count($ignorePatterns->valid),
+                'invalid_ignore_patterns' => $ignorePatterns->invalid,
                 'results' => $results,
             ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
 
             return $passed ? self::SUCCESS : self::FAILURE;
         }
 
-        $this->renderTable($results, $passed, $ignoreWhitespace);
+        foreach ($ignorePatterns->invalid as $invalidPattern) {
+            $this->components->warn(sprintf('Skipped parity_ignore_patterns entry %s: it is not a valid regex => replacement string pair.', json_encode($invalidPattern, JSON_UNESCAPED_SLASHES)));
+        }
+
+        $this->renderTable($results, $passed, $ignoreWhitespace, $ignoreComments, count($ignorePatterns->valid));
+
+        if (! $passed && $minifyWhitespace && (! $ignoreComments || ! $ignoreWhitespace)) {
+            $this->components->warn('minifyWhitespace(true) removes plain HTML comments and inter-tag whitespace. Run again with --ignore-whitespace --ignore-comments to compare the markup only.');
+        }
 
         return $passed ? self::SUCCESS : self::FAILURE;
     }
 
     /**
      * Normalize volatile per-request tokens so strict byte comparisons focus on real markup diffs.
+     *
+     * `$ignoreComments` removes plain `<!-- ... -->` comments with the same rule as
+     * `BladeWhitespaceCompactor` (Livewire `<!--[if ...` and `<!--[endif]-->` markers stay).
+     * `$extraPatterns` are validated `regex => replacement` pairs (see `ParityIgnorePatterns`).
+     *
+     * @param  array<string, string>  $extraPatterns
      */
-    public static function normalizeHtml(string $html, bool $ignoreWhitespace = false): string
-    {
+    public static function normalizeHtml(
+        string $html,
+        bool $ignoreWhitespace = false,
+        bool $ignoreComments = false,
+        array $extraPatterns = [],
+    ): string {
         $patterns = [
             '/(<input\b[^>]*\bname=["\']_token["\'][^>]*\bvalue=["\'])[^"\']*(["\'])/i' => '$1__CSRF__$2',
             '/(<input\b[^>]*\bvalue=["\'])[^"\']*(["\'][^>]*\bname=["\']_token["\'])/i' => '$1__CSRF__$2',
@@ -142,6 +169,20 @@ final class CheckBladeParity extends Command
 
         foreach ($patterns as $pattern => $replacement) {
             $normalized = preg_replace($pattern, $replacement, $normalized) ?? $normalized;
+        }
+
+        if ($ignoreComments && str_contains($normalized, '<!--')) {
+            $normalized = preg_replace('/<!--(?!\[if\b)(?!\[endif\]).*?-->/s', '', $normalized) ?? $normalized;
+        }
+
+        foreach ($extraPatterns as $pattern => $replacement) {
+            set_error_handler(static fn (): bool => true);
+
+            try {
+                $normalized = preg_replace($pattern, $replacement, $normalized) ?? $normalized;
+            } finally {
+                restore_error_handler();
+            }
         }
 
         if ($ignoreWhitespace) {
@@ -271,7 +312,7 @@ final class CheckBladeParity extends Command
     /**
      * @param  list<array{url: string, equal: bool, blade_status: int, optimized_status: int, blade_bytes: int, optimized_bytes: int, first_diff_offset: ?int, first_diff_line: ?int, blade_excerpt: ?string, optimized_excerpt: ?string}>  $results
      */
-    private function renderTable(array $results, bool $passed, bool $ignoreWhitespace): void
+    private function renderTable(array $results, bool $passed, bool $ignoreWhitespace, bool $ignoreComments, int $patternCount): void
     {
         $rows = [];
 
@@ -306,8 +347,17 @@ final class CheckBladeParity extends Command
         }
 
         if ($passed) {
-            $mode = $ignoreWhitespace ? 'whitespace-insensitive' : 'strict byte-for-byte';
-            $this->components->info(sprintf('All %d URL(s) matched (%s parity).', count($results), $mode));
+            $modes = [$ignoreWhitespace ? 'whitespace-insensitive' : 'strict byte-for-byte'];
+
+            if ($ignoreComments) {
+                $modes[] = 'HTML comments ignored';
+            }
+
+            if ($patternCount > 0) {
+                $modes[] = sprintf('%d custom ignore pattern(s)', $patternCount);
+            }
+
+            $this->components->info(sprintf('All %d URL(s) matched (%s parity).', count($results), implode(', ', $modes)));
         }
     }
 }

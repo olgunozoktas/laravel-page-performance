@@ -12,16 +12,18 @@ Read this file when diagnosing a specific finding, configuring CI gates, or veri
 | `payload-heavy` | Compressed `wire` response `>= 100 KB`. | Paginate or trim payload; judge compressed bytes, not raw HTML. |
 | `snapshot-heavy` | Livewire snapshot `>= 4 KB` or `>= 3%` of response. | Run `perf:pages --snapshot-breakdown`; move bloated public properties to `#[Computed]` (`#[Locked]` does not strip them). |
 | `child-heavy` | One child Livewire component took `>= 25%` of its parent render. | Optimize the named child component. |
+| `livewire-lazy-candidate` (characteristic) | A nested child took `>= 25%` of its parent render and `>= livewire_lazy.min_ms` (default `20`). | If the first paint does not need it, try `<livewire:name lazy />` or `#[Lazy]` with a same-height placeholder; else add its name to `page-performance.livewire_lazy.ignore`. |
 | `query-heavy` / `unbudgeted` | Over budget or missing budget/exemption reason. | Reduce queries or record a dated budget with `why`. |
 | `missing-html-lang`, `missing-title`, `missing-meta-description`, `missing-h1`, `multiple-h1`, `image-missing-alt` | Deterministic SEO defects on full `<html` documents. | Fix in layout/view, or disable inapplicable checks in `page-performance.html_checks`. |
 | `render-blocking-script`, `font-preload-no-crossorigin`, `image-missing-dimensions`, `lcp-lazy-conflict`, `excess-high-priority`, `duplicate-alpine` | Core Web Vitals (LCP/CLS/INP) and duplicate Alpine runtime defects. | Defer scripts, add `crossorigin` to font preloads, add `width`/`height`, never pair `loading="lazy"` with `fetchpriority="high"`, and load Alpine once. |
 
-## 22 static `perf:audit` rules (100% PHP and Rust `v0.2.0` parity)
+## 29 static `perf:audit` rules (100% PHP and Rust `v0.3.0` parity)
 
 - **Blade (`blade`, 7):** `blade-unsafe-fold`, `blade-app-prop`, `blade-aware-in-comment`, `blade-component-in-loop`, `blade-class-component`, `blade-inline-svg-in-loop`, `blade-fold-conditional-slot`.
 - **Livewire (`livewire`, 9):** `lw-foreach-no-key`, `lw-model-property`, `lw-unbounded-array`, `lw-cached-computed-no-key`, `lw-live-text-input`, `lw-poll-no-interval`, `livewire-unkeyed-loop`, `eloquent-select-star-livewire`, `livewire-render-queries`.
 - **Alpine (`alpine`, 3):** `alpine-blade-interpolation`, `alpine-x-for-no-key`, `alpine-unthrottled-scroll-resize`.
 - **Core Web Vitals (`cwv`, 3):** `cwv-render-blocking-script`, `cwv-lcp-lazy-conflict`, `cwv-font-preload-no-crossorigin`.
+- **Plain PHP (`database`, `cache`, `network`, `config`, `queue`, 7):** `php-query-in-loop`, `php-cache-in-loop`, `php-http-in-loop`, `php-unbounded-get`, `php-collection-count`, `php-env-outside-config`, `php-job-missing-without-relations`. From `perf-audit` `v0.3.0` the Rust binary runs them natively; an older binary gets a second PHP pass.
 
 ## Deterministic CI baseline contract (`--save-baseline` / `--compare`)
 

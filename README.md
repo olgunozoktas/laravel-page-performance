@@ -57,7 +57,7 @@ Livewire is **optional**. Without it you get every page-level metric, the Blade 
 ### Included Capabilities
 
 - **Production Blade & HTML Runtime:** parent `.blade.php` fast `EncodedHtmlEscaper` echoes (`2.45x` faster flat Blade views), safe `@perfCache` fragment caching (CSRF/Livewire/CSP-nonce guarded), direct CV `@props` compiler (no `extract()`), preamble hoisting, single-echo slot `ob_start()` elision, zero-`BladeSlot` string slots, multi-key bagless `BladeAttributeRenderer`, inline 1-prop scalar memo, `View::share()` parity, dynamic pass-through folding (`autoSafeFold`), `@unblaze`, `FoldManifest`, collection-free `BladeAttributeBag`, single-file OPcache bundle (`perf:blade:warm`), compile-time HTML compaction (`BladeWhitespaceCompactor`), `DeduplicateSvgIcons`, `AddPerformanceHints` (with `auto_early_hints`), `AddWeakEtag`, `@perfVitals`, and Speculation Rules.
-- **Profiling, Audits & Benchmarks:** `perf:pages` / `perf:requests` (`--queries`, `--explain`, Eloquent hydration & lazy-load tracking, Cache profiling, JS/CSS bundle budgets, extended LCP/INP/CLS checks), `perf:doctor`, `perf:vitals`, `perf:benchmark` (20 built-in benchmarks), `perf:blade-parity`, `perf:blade-plan`, 29-rule PHP/Rust `perf:audit`, and the unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`).
+- **Profiling, Audits & Benchmarks:** `perf:pages` / `perf:requests` (`--queries`, `--explain`, Eloquent hydration & lazy-load tracking, Cache profiling, JS/CSS bundle budgets, extended LCP/INP/CLS checks), `perf:doctor`, `perf:vitals`, `perf:benchmark` (21 built-in benchmarks), `perf:blade-parity`, `perf:blade-plan`, 29-rule PHP/Rust `perf:audit`, and the unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`).
 
 ## Performance: Previous Versions vs Now (`v0.2.0` → `v0.11.0`)
 
@@ -199,7 +199,7 @@ Measured on the same machine (`PHP 8.4`, Apple Silicon, median of 5–7 runs aft
 | Static `memo` → `fold` promotion & Octane locale-isolated persistent memo | — | — | — | — | Yes | Yes | Yes | Yes | Yes | Yes |
 | Reusable inline SVG sprite deduplication (`DeduplicateSvgIcons`) | — | — | — | — | Yes | Yes | Yes | Yes | Yes | Yes |
 | Static `perf:audit` rules (100% PHP & Rust parity) | `0` | `16` | `16` | `16` | `22` | `22` | `22` | `22` | `22` | **`29`** |
-| Rust acceleration (`perf-audit` binary + `--plan` + `--changed` + release binaries) | — | `v0.1.0` | `v0.1.0` | `v0.1.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | **`v0.2.0`** |
+| Rust acceleration (`perf-audit` binary + `--plan` + `--changed` + release binaries) | — | `v0.1.0` | `v0.1.0` | `v0.1.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | `v0.2.0` | **`v0.3.0`** |
 | Livewire `--snapshot-breakdown` & CI `--save-baseline` / `--compare` gate | — | — | — | — | Yes | Yes | Yes | Yes | Yes | Yes |
 | Strict `perf:blade-parity` CLI, session guard isolation & `ExternalBladeBridge` | — | — | — | — | — | Yes | Yes | Yes | Yes | **Yes** |
 | Direct CV `@props` (no `extract()`), preamble hoisting & single-echo slot elision | — | — | — | — | — | — | Yes | Yes | Yes | **Yes** |
@@ -278,10 +278,23 @@ Before turning the compile tier on across an application, verify that rendered p
 php artisan perf:blade-parity / /dashboard /settings
 php artisan perf:blade-parity /dashboard --as=me@example.com --host=acme.app.test
 php artisan perf:blade-parity /dashboard --ignore-whitespace
+php artisan perf:blade-parity /dashboard --ignore-whitespace --ignore-comments
 php artisan perf:blade-parity /dashboard --json
 ```
 
 The command clears compiled views between passes, renders each URL with the optimizer OFF and ON, normalizes volatile per-request tokens (`_token`, `csrf-token`, `wire:snapshot`, `wire:id`, `nonce`), and prints the exact byte offset, line number, and excerpt of the first mismatch (exit `0` when all URLs match, `1` when any URL differs). Strict byte-for-byte comparison is the default; `--ignore-whitespace` collapses inter-tag whitespace. It refuses to run in production.
+
+**Applications with `minifyWhitespace(true)`:** the minifier removes plain HTML comments (`<!-- section -->`) and inter-tag whitespace on purpose, so stock Blade and the optimizer differ on every page. Add `--ignore-comments` with `--ignore-whitespace`: it removes plain comments from both renders with the minifier's own rule and keeps the Livewire morph markers (`<!--[if BLOCK]><![endif]-->`, `<!--[endif]-->`), so a lost marker still shows as `DIFF`. When a run fails with `minifyWhitespace(true)` on and one of the two options off, the command prints this hint.
+
+**Markup that changes on every request** (for example `id="widget-{{ Str::random(6) }}"`): add `regex => replacement` pairs under `parity_ignore_patterns` in `config/page-performance.php`. The command applies them to both renders after the built-in normalizers:
+
+```php
+'parity_ignore_patterns' => [
+    '/\bid="widget-[A-Za-z0-9]+"/' => 'id="widget-__RANDOM__"',
+],
+```
+
+An entry that does not compile, or that is not a string pair, is skipped with a warning (in `--json`: `invalid_ignore_patterns`); the command never stops because of it. The JSON output also has `ignore_comments`, `minify_whitespace` and `ignore_patterns` (the count of applied patterns).
 
 **Request-state isolation between renders:** After every standard-Blade and optimized-Blade render (and between URLs in a multi-URL run), `perf:blade-parity` resets per-request state via `ParityRequestResetter`:
 
@@ -353,7 +366,7 @@ See [Performance: Previous Versions vs Now](#performance-previous-versions-vs-no
 
 ### Eight edge cases prevented by design
 
-1. **Byte-for-byte compile-tier HTML parity:** incremental nested-component and nested-`<x-slot>` extraction (`BladeSlotExtractor`), conditional-slot fallback to standard Blade, `@props` `??` null fallback, non-`@props` camelCase attribute variables (`AnonymousComponent::data()` parity), compile-time `$__boundKeys` escaping on bound attributes (`@class`, `:class`, `@style`, `:attr`) without double-escaping forwarded `:attributes` or `@props`, and exact `ComponentAttributeBag` key ordering/spacing.
+1. **Byte-for-byte compile-tier HTML parity:** incremental nested-component and nested-`<x-slot>` extraction (`BladeSlotExtractor`), conditional-slot fallback to standard Blade, `@props` `??` null fallback, non-`@props` camelCase attribute variables (`AnonymousComponent::data()` parity), compile-time `$__boundKeys` escaping on bound attributes (`@class`, `:class`, `@style`, `:attr`) without double-escaping forwarded `:attributes` or `@props` (a call without an aware stack, forward, spread or repeated key to a `@props` component that reads `$attributes` sanitizes its bound non-prop values at the call site and skips the runtime loop: 4.9–6.6% faster on `blade.bound-attrs-leaf` and `blade.card-class-merge`, measured 2026-12-03), and exact `ComponentAttributeBag` key ordering/spacing.
 2. **Safe direct CV `@props` compilation (`DirectPropsCompiler`):** verifies every component with `PhpToken::tokenize()` and automatically falls back to `extract()` whenever undeclared named slots (`$header`), self-referential RHS assignments, array `=>` reads, conditional/braceless assignments, post-`foreach` reads, `@props`/`@aware` overlaps, `$app`/`$errors` shadowing, or `@include` appear.
 3. **No `$app` prop shadowing:** `@props(['app'])` extracts user props before setting fallback `$app`, `$errors`, and `$__livewire` defaults.
 4. **Comment-safe `@aware` and `@props`:** Blade comments, `@verbatim`, `@php`, and `<?php` blocks are stripped before directive parsing, so mentioning `@aware` in a comment never breaks compilation.
@@ -391,7 +404,7 @@ Use `AddPerformanceHints::class.':60'` to attach `Cache-Control: public, max-age
 - the request has an `Authorization` header (or HTTP basic auth), or its session holds a Laravel login key (`login_*`);
 - the app already set its own `private`, `no-store` or `no-cache` policy on the response.
 
-Limit: a bare `Cache-Control: no-cache` produces the same header string as Symfony's default (`no-cache, private`), so the middleware cannot tell it apart. To opt a route out, set `no-store` or `private`.
+The middleware reads the directives that the app set itself (Symfony keeps them apart from the computed header), so a bare `Cache-Control: no-cache` is kept, although its computed header equals Symfony's default (`no-cache, private`). If a future Symfony release no longer keeps those raw directives, the middleware falls back to the computed header, and a bare `no-cache` then looks like the default: set `no-store` or `private` to opt a route out on every Symfony release.
 
 With `page-performance.auto_early_hints` on, the middleware reads the high-priority LCP image, stylesheets and font preloads from the first response of each route, and memoizes the `Link` header by **host and path** (at most 256 routes). Two hosts (tenants, host-based locales) never share one header.
 
@@ -415,6 +428,8 @@ bash vendor/olgunozoktas/laravel-page-performance/bin/build-rust.sh
 ```
 
 When the binary is present (or configured via `PAGE_PERFORMANCE_RUST_BIN`), both `perf:audit` and `perf:blade-plan` use it automatically (`AtomicUsize` work-stealing + buffered stdout) and fall back transparently to pure PHP if absent. Measured on a 3,178-file / 628-component Laravel + Livewire application (2026-12-01): pure PHP audited all 3,178 files across 22 rules in `262.46 ms` vs Rust in **`27.54 ms`** (`9.5x` faster, 100% parity across all 1,785 findings), and planned all 628 components in `185.36 ms` (PHP) vs **`12.28 ms`** (Rust, **`15.1x` faster**, 0 diffs).
+
+From `perf-audit` `v0.3.0`, the binary also runs the 7 plain-PHP rules (`php-query-in-loop`, `php-cache-in-loop`, `php-http-in-loop`, `php-unbounded-get`, `php-collection-count`, `php-env-outside-config`, `php-job-missing-without-relations`) with its own PHP tokenizer, so all 29 rules run in one native pass. Before, the bridge ran these 7 rules again in PHP after each Rust scan. Measured on a 2,773-file Laravel + Livewire application (2026-12-04, warm file cache, median of 7): `perf:audit` through the bridge took **`30.6 ms`** instead of `509.3 ms` (`-94%`), with the same 1,240 findings. The output matches the PHP rules in every field (file, line, rule, category, severity, message, snippet): 0 diffs across 3,400 PHP files of three code bases. An older binary still works: the JSON of `v0.3.0` says `"php_rules":true`, and without it the PHP pass runs as before. Rebuild with `bin/build-rust.sh` to get the speed.
 
 ## What it measures
 
@@ -441,6 +456,7 @@ Every label has a stated rule, so it can be argued with.
 | `db-bound` | database time ≥ 50% of the request **and** ≥ 10 ms |
 | `livewire-bound` | Livewire ≥ 40% of the request **and** ≥ 10 ms |
 | `child-heavy` | one child ≥ 25% of its parent's render |
+| `livewire-lazy-candidate` | a characteristic, never a defect: a nested child that took ≥ 25% of its parent's render **and** ≥ `livewire_lazy.min_ms` (default 20 ms). It names the child, its time and share, and the `lazy` hint. Lazy loading helps only when the first paint does not need the child; list such children in `page-performance.livewire_lazy.ignore` |
 | `payload-heavy` | response ≥ 100 KB **compressed** |
 | `snapshot-heavy` | snapshot ≥ 4 KB, or ≥ 3% of the page |
 | `vendor-bound` | outbound HTTP was made **inside the render** |
@@ -643,6 +659,7 @@ php artisan perf:pages                     # everything
 php artisan perf:pages --only=board        # substring filter on the route name
 php artisan perf:pages --queries           # top normalized SQL shapes by total time, flags (SLOW/DUP/N+1/SELECT */LEADING-%/FUNC-IN-WHERE/OFFSET/ORDER-RAND), and call sites
 php artisan perf:pages --queries --slow-query-ms=25  # custom slow-query threshold in ms (default: page-performance.slow_query_ms = 50)
+php artisan perf:pages --explain           # read-only EXPLAIN of the slowest SELECTs: FULL-TABLE-SCAN, SMALL-TABLE-SCAN, USING-FILESORT, USING-TEMPORARY, index advice
 php artisan perf:pages --repeat=9          # more iterations
 php artisan perf:pages --shuffle           # if the ranking changes, it is noise
 php artisan perf:pages --as=me@example.com # measure authenticated pages
@@ -653,7 +670,7 @@ php artisan perf:pages --json              # includes queries, Livewire, Blade o
 php artisan perf:requests --queries        # per-request SQL bottleneck breakdown for POST/API requests
 php artisan perf:blade-parity / /dashboard # byte-for-byte HTML parity check (standard Blade vs optimizer)
 php artisan perf:audit                     # static Blade, Livewire, Alpine, and CWV code audit
-php -d opcache.enable_cli=1 artisan perf:benchmark --suite=all          # run all 15 built-in benchmarks with SHA-256 parity checks
+php -d opcache.enable_cli=1 artisan perf:benchmark --suite=all          # run all 21 built-in benchmarks with SHA-256 parity checks
 php -d opcache.enable_cli=1 artisan perf:benchmark --save=/tmp/base.json # save immutable baseline snapshot (Memento)
 php -d opcache.enable_cli=1 artisan perf:benchmark --compare=/tmp/base.json --format=markdown --fail-on-regression=15
 ```
@@ -661,6 +678,8 @@ php -d opcache.enable_cli=1 artisan perf:benchmark --compare=/tmp/base.json --fo
 **Repeatable benchmark suite & architecture ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)):** `php artisan perf:benchmark` (or `composer bench` / `bin/benchmark` inside this package) runs 15 repeatable benchmarks across 5 suites (`blade`, `html`, `query`, `report`, `audit`), verifying byte-for-byte SHA-256 parity against stock Laravel Blade on every Blade case, warning on disabled OPcache or high CPU load (`LoadState`), saving/diffing Memento JSON snapshots (`--save=`, `--compare=`, `--fail-on-regression=`), and formatting output as `table`, `json`, or `markdown`. Register custom `BenchmarkCase` classes in `config('page-performance.benchmarks')`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full architecture diagram and design pattern guide.
 
 **Database query bottleneck breakdown (`--queries` & `/_perf/profiler`):** every `perf:pages` and `perf:requests` run already records SQL counts, total DB time, exact duplicate executions (`repeated-query`), N+1 loops (`n-plus-one`), and `db-bound` pages. Pass `--queries` (with optional `--slow-query-ms=50` or `PAGE_PERFORMANCE_SLOW_QUERY_MS`) to rank the top normalized SQL shapes by cumulative time with clickable call sites (`where`) and actionable bottleneck flags (`SLOW`, `DUP`, `N+1`, top-level `SELECT *`, `LEADING-%`, `FUNC-IN-WHERE`, deep `OFFSET`, and `ORDER-RAND`). Bindings are hashed or boolean-checked at the capture boundary so raw PII values are never stored or printed. Debug traces (`TraceRecorder`, `perf:trace:show`, and `/_perf/profiler`) record the same top normalized `sql_queries` and surface slow-query recommendations automatically.
+
+**Read-only `EXPLAIN` (`--explain`):** `perf:pages --explain` and `perf:requests --explain` run `EXPLAIN` on the slowest distinct `SELECT` queries of each page (never a write, a lock or a multi-statement). A sequentially scanned table with fewer estimated rows than `page-performance.explain_min_rows` (default `100`, env `PAGE_PERFORMANCE_EXPLAIN_MIN_ROWS`, `0` keeps every scan) is a `SMALL-TABLE-SCAN`, not a `FULL-TABLE-SCAN`: a planner reads a tiny table in full even when an index exists. The estimate comes from MySQL's `EXPLAIN` `rows`, PostgreSQL's `Plan Rows` of an unfiltered scan or `pg_class.reltuples`; SQLite gives none, so its scans stay `FULL-TABLE-SCAN`. The index advice (`Consider index on table(columns)`) is not given when an existing index already starts with those columns (read once for each table with Laravel's schema `getIndexes()`).
 
 **Session guard for `--as=`:** `perf:pages` and `perf:blade-parity` write the session key using the configured session guard (`page-performance.guard`, default `'web'`, env `PAGE_PERFORMANCE_GUARD`) and call `Auth::forgetGuards()` while restoring the default guard between pages, so token-guard API routes (such as `auth:sanctum`) measured earlier in the same sweep never break later signed-in web pages. If your application uses a custom session guard (for example `'admin'`), set `'guard' => 'admin'` in `config/page-performance.php`.
 

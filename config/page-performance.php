@@ -66,6 +66,14 @@ return [
     'slow_query_ms' => (float) env('PAGE_PERFORMANCE_SLOW_QUERY_MS', 50.0),
 
     /*
+     * `--explain`: a sequentially scanned table with fewer estimated rows than this is a
+     * `SMALL-TABLE-SCAN` (information: a planner reads a tiny table in full even with an index),
+     * not a `FULL-TABLE-SCAN`. The estimate comes from MySQL's `EXPLAIN` rows, PostgreSQL's
+     * unfiltered `Plan Rows` or `pg_class.reltuples`; SQLite gives none. 0 keeps every scan.
+     */
+    'explain_min_rows' => (int) env('PAGE_PERFORMANCE_EXPLAIN_MIN_ROWS', 100),
+
+    /*
      * Maximum hydrated Eloquent models per request before flagging
      * `model-hydration-heavy` (bulk data fetch / missing select/pagination).
      */
@@ -76,6 +84,18 @@ return [
      * flagging `cache-duplicate-reads` (use `Cache::memo()`).
      */
     'cache_duplicate_threshold' => (int) env('PAGE_PERFORMANCE_CACHE_DUPLICATE_THRESHOLD', 3),
+
+    /*
+     * `livewire-lazy-candidate` (a characteristic, never a defect): a nested Livewire
+     * child whose parent spent at least `min_ms` rendering it, and at least 25% of
+     * the parent's render. Lazy loading moves that render out of the first response,
+     * so it helps only when the first paint does not need the child: list each child
+     * that the first paint needs in `ignore` (component names, e.g. 'dashboard.chart').
+     */
+    'livewire_lazy' => [
+        'min_ms' => (float) env('PAGE_PERFORMANCE_LIVEWIRE_LAZY_MIN_MS', 20.0),
+        'ignore' => [],
+    ],
 
     /*
      * Which editor a clickable `where` link should open.
@@ -167,6 +187,18 @@ return [
      * holds per-request state in a boot-initialized singleton or static property.
      */
     'parity_reset' => [],
+
+    /*
+     * Extra normalizers for `perf:blade-parity`: `regex => replacement` pairs
+     * applied to both renders before the comparison, after the built-in
+     * CSRF / wire:snapshot / wire:id / nonce normalizers. Use them for markup
+     * that changes on every request, such as random element IDs:
+     *
+     *     '/\bid="widget-[A-Za-z0-9]+"/' => 'id="widget-__RANDOM__"',
+     *
+     * An entry that is not a valid regex => string pair is skipped with a warning.
+     */
+    'parity_ignore_patterns' => [],
 
     /*
      * Built-in Blade component optimizer (compiled functions, bounded request

@@ -16,6 +16,10 @@ use Throwable;
  *
  * Pattern: **Strategy** per SQL driver (`sqlite`, `mysql`/`mariadb`, `pgsql`).
  *
+ * A scanned table with fewer estimated rows than `page-performance.explain_min_rows` is a `SMALL-TABLE-SCAN`
+ * (information), and no index is suggested when an existing index already starts with the suggested columns
+ * ({@see ExplainTableCatalog}).
+ *
  * SAFETY INVARIANT: strictly read-only — only pure single-statement `SELECT`
  * queries are explained; writes, DDL, locking clauses, and multi-statements
  * are always refused.
@@ -50,6 +54,7 @@ final readonly class QueryExplainAnalyzer
      *   driver: string,
      *   flags: list<string>,
      *   tables_scanned: list<string>,
+     *   small_tables: list<string>,
      *   index_suggestion: string|null,
      *   plan_summary: string,
      *   ms: float,
@@ -87,10 +92,13 @@ final readonly class QueryExplainAnalyzer
             return null;
         }
 
-        $primaryTable = $parsed['tables_scanned'][0] ?? null;
+        $tableRows = self::knownTableRows($parsed['tables_scanned'], $parsed['table_rows'] ?? [], $connection, $driver);
+        $classified = self::classifySmallTables($parsed['flags'], $parsed['tables_scanned'], $tableRows, self::minRows());
+
+        $primaryTable = $classified['tables_scanned'][0] ?? null;
         $scanMeta = $primaryTable !== null ? ($parsed['scan_meta'][$primaryTable] ?? null) : null;
-        $suggestion = $primaryTable !== null
-            ? ExplainIndexAdvisor::suggest(
+        $columns = $primaryTable !== null
+            ? ExplainIndexAdvisor::suggestColumns(
                 $sql,
                 $primaryTable,
                 $scanMeta['alias'] ?? null,
@@ -98,11 +106,20 @@ final readonly class QueryExplainAnalyzer
             )
             : null;
 
+        $suggestion = null;
+
+        // An index that already starts with these columns makes the hint useless: the planner chose the scan anyway.
+        if ($primaryTable !== null && $columns !== null
+            && ! ExplainIndexAdvisor::coveredByExistingIndex($columns, ExplainTableCatalog::indexColumns($connection, $primaryTable))) {
+            $suggestion = ExplainIndexAdvisor::format($primaryTable, $columns);
+        }
+
         return [
             'sql' => QueryDigest::normalize($sql),
             'driver' => $driver,
-            'flags' => $parsed['flags'],
-            'tables_scanned' => $parsed['tables_scanned'],
+            'flags' => $classified['flags'],
+            'tables_scanned' => $classified['tables_scanned'],
+            'small_tables' => $classified['small_tables'],
             'index_suggestion' => $suggestion,
             'plan_summary' => $parsed['summary'],
             'ms' => round($ms, 2),
@@ -119,6 +136,7 @@ final readonly class QueryExplainAnalyzer
      *   driver: string,
      *   flags: list<string>,
      *   tables_scanned: list<string>,
+     *   small_tables: list<string>,
      *   index_suggestion: string|null,
      *   plan_summary: string,
      *   ms: float,
@@ -164,6 +182,75 @@ final readonly class QueryExplainAnalyzer
     }
 
     /**
+     * The plan's own row estimates, completed from the catalog for each scanned table that the plan gives none for.
+     *
+     * @param  list<string>  $tablesScanned
+     * @param  array<string, int>  $planRows
+     * @return array<string, int>
+     */
+    public static function knownTableRows(array $tablesScanned, array $planRows, ConnectionInterface $connection, string $driver): array
+    {
+        foreach ($tablesScanned as $table) {
+            if (! isset($planRows[$table])) {
+                $estimate = ExplainTableCatalog::estimatedRows($connection, $driver, $table);
+
+                if ($estimate !== null) {
+                    $planRows[$table] = $estimate;
+                }
+            }
+        }
+
+        return $planRows;
+    }
+
+    /**
+     * Move each scanned table whose estimated row count is below `$minRows` from `FULL-TABLE-SCAN` to
+     * `SMALL-TABLE-SCAN` (pure helper). A planner reads a tiny table in full even when an index exists, so such a
+     * scan is information, not a defect. A table with no estimate stays a full table scan; `$minRows = 0` keeps
+     * every table.
+     *
+     * @param  list<string>  $flags
+     * @param  list<string>  $tablesScanned
+     * @param  array<string, int>  $tableRows  table => the planner's estimated rows of the whole table
+     * @return array{flags: list<string>, tables_scanned: list<string>, small_tables: list<string>}
+     */
+    public static function classifySmallTables(array $flags, array $tablesScanned, array $tableRows, int $minRows): array
+    {
+        $full = [];
+        $small = [];
+
+        foreach ($tablesScanned as $table) {
+            if (isset($tableRows[$table]) && $tableRows[$table] < $minRows) {
+                $small[] = $table;
+            } else {
+                $full[] = $table;
+            }
+        }
+
+        if ($small === []) {
+            return ['flags' => $flags, 'tables_scanned' => $tablesScanned, 'small_tables' => []];
+        }
+
+        $out = [];
+
+        foreach ($flags as $flag) {
+            if ($flag !== 'FULL-TABLE-SCAN') {
+                $out[] = $flag;
+
+                continue;
+            }
+
+            if ($full !== []) {
+                $out[] = 'FULL-TABLE-SCAN';
+            }
+
+            $out[] = 'SMALL-TABLE-SCAN';
+        }
+
+        return ['flags' => $out, 'tables_scanned' => $full, 'small_tables' => $small];
+    }
+
+    /**
      * Parse raw SQLite `EXPLAIN QUERY PLAN` lines (pure helper, testable without a DB).
      *
      * @param  list<string>  $details
@@ -203,12 +290,13 @@ final readonly class QueryExplainAnalyzer
      * Parse raw MySQL/MariaDB `EXPLAIN` rows.
      *
      * @param  list<array<string, mixed>>  $rows
-     * @return array{flags: list<string>, tables_scanned: list<string>, summary: string}
+     * @return array{flags: list<string>, tables_scanned: list<string>, table_rows: array<string, int>, summary: string}
      */
     public static function parseMysqlPlan(array $rows): array
     {
         $flags = [];
         $tables = [];
+        $tableRows = [];
         $parts = [];
 
         foreach ($rows as $row) {
@@ -220,6 +308,11 @@ final readonly class QueryExplainAnalyzer
             if ($type === 'ALL' && $table !== '') {
                 $flags['FULL-TABLE-SCAN'] = true;
                 $tables[] = $table;
+
+                // For a full scan (`type = ALL`), `rows` is the estimate of the rows read: the size of the table.
+                if (is_numeric($row['rows'] ?? null)) {
+                    $tableRows[$table] = max($tableRows[$table] ?? 0, (int) $row['rows']);
+                }
             }
 
             if (stripos($extra, 'Using filesort') !== false) {
@@ -236,6 +329,7 @@ final readonly class QueryExplainAnalyzer
         return [
             'flags' => array_keys($flags),
             'tables_scanned' => array_values(array_unique($tables)),
+            'table_rows' => $tableRows,
             'summary' => implode(' | ', array_slice($parts, 0, 4)),
         ];
     }
@@ -244,17 +338,18 @@ final readonly class QueryExplainAnalyzer
      * Parse decoded PostgreSQL `EXPLAIN (FORMAT JSON)` plan tree.
      *
      * @param  array<string, mixed>  $planNode
-     * @return array{flags: list<string>, tables_scanned: list<string>, scan_meta: array<string, array{alias: ?string, filter: ?string}>, summary: string}
+     * @return array{flags: list<string>, tables_scanned: list<string>, scan_meta: array<string, array{alias: ?string, filter: ?string}>, table_rows: array<string, int>, summary: string}
      */
     public static function parsePgsqlPlan(array $planNode): array
     {
         $flags = [];
         $tables = [];
+        $tableRows = [];
         $scanMeta = [];
         $nodes = [];
         $seqScanLabels = [];
 
-        $walk = static function (array $node) use (&$walk, &$flags, &$tables, &$scanMeta, &$nodes, &$seqScanLabels): void {
+        $walk = static function (array $node) use (&$walk, &$flags, &$tables, &$tableRows, &$scanMeta, &$nodes, &$seqScanLabels): void {
             $type = is_string($node['Node Type'] ?? null) ? $node['Node Type'] : '';
             $rel = is_string($node['Relation Name'] ?? null) ? $node['Relation Name'] : '';
 
@@ -276,6 +371,11 @@ final readonly class QueryExplainAnalyzer
                         'alias' => is_string($node['Alias'] ?? null) ? $node['Alias'] : null,
                         'filter' => is_string($node['Filter'] ?? null) ? $node['Filter'] : null,
                     ];
+                }
+
+                // `Plan Rows` counts the rows AFTER the node's Filter: it is the table size only for an unfiltered scan.
+                if (! isset($node['Filter']) && is_numeric($node['Plan Rows'] ?? null)) {
+                    $tableRows[$rel] = max($tableRows[$rel] ?? 0, (int) $node['Plan Rows']);
                 }
             } elseif ($type === 'Sort') {
                 $flags['USING-FILESORT'] = true;
@@ -307,6 +407,7 @@ final readonly class QueryExplainAnalyzer
             'flags' => array_keys($flags),
             'tables_scanned' => array_values(array_unique($tables)),
             'scan_meta' => $scanMeta,
+            'table_rows' => $tableRows,
             'summary' => implode(' -> ', $topNodes),
         ];
     }
@@ -346,7 +447,7 @@ final readonly class QueryExplainAnalyzer
 
     /**
      * @param  list<mixed>  $bindings
-     * @return array{flags: list<string>, tables_scanned: list<string>, summary: string}
+     * @return array{flags: list<string>, tables_scanned: list<string>, table_rows: array<string, int>, summary: string}
      */
     private static function explainMysql(ConnectionInterface $connection, string $sql, array $bindings): array
     {
@@ -364,7 +465,7 @@ final readonly class QueryExplainAnalyzer
 
     /**
      * @param  list<mixed>  $bindings
-     * @return array{flags: list<string>, tables_scanned: list<string>, scan_meta?: array<string, array{alias: ?string, filter: ?string}>, summary: string}|null
+     * @return array{flags: list<string>, tables_scanned: list<string>, scan_meta: array<string, array{alias: ?string, filter: ?string}>, table_rows: array<string, int>, summary: string}|null
      */
     private static function explainPgsql(ConnectionInterface $connection, string $sql, array $bindings): ?array
     {
@@ -386,5 +487,15 @@ final readonly class QueryExplainAnalyzer
         $plan = $decoded[0]['Plan'];
 
         return self::parsePgsqlPlan($plan);
+    }
+
+    /**
+     * `page-performance.explain_min_rows`: a scanned table with fewer estimated rows is a `SMALL-TABLE-SCAN`.
+     */
+    private static function minRows(): int
+    {
+        $value = function_exists('config') ? config('page-performance.explain_min_rows', 100) : 100;
+
+        return is_numeric($value) ? max(0, (int) $value) : 100;
     }
 }

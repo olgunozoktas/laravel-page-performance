@@ -164,11 +164,11 @@ it('saves, loads, and diffs Memento benchmark baselines and detects regressions 
     }
 });
 
-it('registers all 20 built-in benchmarks, merges custom config benchmarks, and runs perf:benchmark CLI', function (): void {
+it('registers all 21 built-in benchmarks, merges custom config benchmarks, and runs perf:benchmark CLI', function (): void {
     config()->set('page-performance.benchmarks', [DummyCustomBenchmarkCase::class]);
 
     $registry = BenchmarkRegistry::defaults();
-    expect($registry->all())->toHaveCount(21)
+    expect($registry->all())->toHaveCount(22)
         ->and($registry->suites())->toBe(['blade', 'html', 'query', 'report', 'audit', 'custom'])
         ->and($registry->filter('custom'))->toHaveCount(1)
         ->and($registry->filter('blade', 'multikey'))->toHaveCount(1);
@@ -176,6 +176,7 @@ it('registers all 20 built-in benchmarks, merges custom config benchmarks, and r
     $this->artisan('perf:benchmark', ['--list' => true, '--suite' => 'blade'])
         ->expectsOutputToContain('blade.leaf-static-slot')
         ->expectsOutputToContain('blade.button-multikey-merge')
+        ->expectsOutputToContain('blade.bound-attrs-leaf')
         ->assertSuccessful();
 
     $savePath = sys_get_temp_dir().'/perf-cli-bench-'.uniqid().'.json';

@@ -11,6 +11,7 @@ use Olgun\PagePerformance\Report\Extractors\BundleFindingExtractor;
 use Olgun\PagePerformance\Report\Extractors\EloquentAndCacheFindingExtractor;
 use Olgun\PagePerformance\Report\Extractors\HtmlFindingExtractor;
 use Olgun\PagePerformance\Report\Extractors\LivewireFindingExtractor;
+use Olgun\PagePerformance\Report\Extractors\LivewireLazyCandidateExtractor;
 use Olgun\PagePerformance\Report\Extractors\MeasurementNoiseExtractor;
 use Olgun\PagePerformance\Report\Extractors\PayloadFindingExtractor;
 use Olgun\PagePerformance\Report\Extractors\QueryDefectExtractor;
@@ -38,6 +39,7 @@ final readonly class FindingCollector
             new EloquentAndCacheFindingExtractor,
             new RuntimeFindingExtractor,
             new LivewireFindingExtractor,
+            new LivewireLazyCandidateExtractor,
             new PayloadFindingExtractor,
             new BundleFindingExtractor,
             new HtmlFindingExtractor,

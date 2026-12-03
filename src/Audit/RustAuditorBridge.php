@@ -10,7 +10,8 @@ use Olgun\PagePerformance\Blade\BladePlanAnalyzer;
 /**
  * Runs the optional compiled Rust static auditor & planner binary when present,
  * and falls back transparently to pure PHP ({@see CodeAuditor} / {@see BladePlanAnalyzer})
- * when absent.
+ * when absent. perf-audit >= 0.3.0 runs all rules, the 7 {@see PhpCodeRules} included,
+ * in one native pass; for an older binary the PHP rules run here as a second pass.
  */
 final readonly class RustAuditorBridge
 {
@@ -59,6 +60,13 @@ final readonly class RustAuditorBridge
         $rustResult = $this->runRustScan($root, $category, $explicitFiles);
 
         if ($rustResult !== null) {
+            $nativePhpRules = $rustResult['php_rules'];
+            unset($rustResult['php_rules']);
+
+            if ($nativePhpRules) {
+                return $rustResult;
+            }
+
             $files = $explicitFiles ?? AuditFileCollector::collect($root);
             $base = rtrim($root, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
             $merged = $rustResult['findings'];
@@ -126,8 +134,11 @@ final readonly class RustAuditorBridge
     }
 
     /**
+     * `php_rules` is true when the binary (perf-audit >= 0.3.0) ran the 7
+     * {@see PhpCodeRules} rules itself; an older binary needs the PHP pass.
+     *
      * @param  list<string>|null  $explicitFiles
-     * @return array{engine: string, files: int, elapsed_ms: float, findings: list<AuditFinding>}|null
+     * @return array{engine: string, files: int, elapsed_ms: float, findings: list<AuditFinding>, php_rules: bool}|null
      */
     private function runRustScan(string $root, ?string $category, ?array $explicitFiles): ?array
     {
@@ -197,6 +208,7 @@ final readonly class RustAuditorBridge
             'files' => is_int($decoded['files'] ?? null) ? $decoded['files'] : 0,
             'elapsed_ms' => is_numeric($decoded['elapsed_ms'] ?? null) ? (float) $decoded['elapsed_ms'] : 0.0,
             'findings' => $findings,
+            'php_rules' => ($decoded['php_rules'] ?? false) === true,
         ];
     }
 

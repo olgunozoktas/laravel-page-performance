@@ -1,3 +1,4 @@
+use crate::php_rules::scan_php_source;
 use crate::rules::{scan_source, Finding};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,16 +52,17 @@ pub fn scan_parallel(
                     }
                     let end = (start + CHUNK).min(files_ref.len());
                     for path in &files_ref[start..end] {
-                        let Ok(source) = fs::read_to_string(path) else {
+                        let Ok(bytes) = fs::read(path) else {
                             continue;
                         };
-                        let rel = path
-                            .strip_prefix(base_ref)
-                            .unwrap_or(path)
-                            .to_string_lossy()
-                            .replace('\\', "/");
+                        let rel = relative_path(path, base_ref);
 
-                        for f in scan_source(&rel, &source) {
+                        // Blade/Livewire/Alpine rules read UTF-8 text; the plain-PHP rules read bytes, as PHP does.
+                        let legacy = std::str::from_utf8(&bytes)
+                            .map(|source| scan_source(&rel, source))
+                            .unwrap_or_default();
+
+                        for f in legacy.into_iter().chain(scan_php_source(&rel, &bytes)) {
                             if let Some(cat) = category {
                                 if f.category != cat {
                                     continue;
@@ -89,6 +91,16 @@ pub fn scan_parallel(
     });
 
     (total, all_findings)
+}
+
+/// The path relative to the scan root, as `CodeAuditor` writes it: the full
+/// path when the root is the file itself or the file is outside the root.
+fn relative_path(path: &Path, base: &Path) -> String {
+    let rel = match path.strip_prefix(base) {
+        Ok(r) if !r.as_os_str().is_empty() => r,
+        _ => path,
+    };
+    rel.to_string_lossy().replace('\\', "/")
 }
 
 fn collect_files(root: &Path) -> Vec<PathBuf> {

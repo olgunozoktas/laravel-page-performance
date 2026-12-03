@@ -181,6 +181,14 @@ final class BenchmarkRegistry
                 fold: true,
                 autoSafeFold: true,
             ),
+            new BladeCompilationCase(
+                caseId: 'blade.bound-attrs-leaf',
+                caseLabel: 'Self-closing leaf + 2 bound props + 2 bound non-prop attributes (call-site sanitization)',
+                components: [
+                    'badge' => "@props(['label' => '', 'tone' => 'gray'])\n<span {{ \$attributes->merge(['class' => 'badge badge-'.\$tone]) }}>{{ \$label }}</span>",
+                ],
+                template: '@for($i = 0; $i < $count; $i++)<x-{{NS}}::badge :label="$keys[$i % 10]" :tone="$keys[$i % 5]" :title="$keys[$i % 10]" :data-idx="$i" />@endfor',
+            ),
             new BladeAttributeBagCase,
             new ParentBladeEchoCase,
             new FragmentCacheCase,

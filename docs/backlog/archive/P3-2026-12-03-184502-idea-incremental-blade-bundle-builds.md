@@ -3,9 +3,11 @@
 Created: 2026-12-03 18:45:02
 Priority: **P3** (it speeds up a deploy step, not a request; the gain is an estimate)
 GitHub Issue: [#73](https://github.com/olgunozoktas/laravel-page-performance/issues/73)
-Tags: idea, back-end
+Archived: 2026-12-03 — not planned: a full warm of 500 components takes about 0.3 s, far under the item's own bar of a few seconds (see Measurement).
+Tags: idea, go, back-end
+Approved: 2026-12-03
 Group: Blade optimizer
-Need: not measured: time `php artisan perf:blade:warm` twice on an application with many anonymous components, once cold and once after one component changed; the idea is worth it when the second run takes more than a few seconds.
+Need: measured 2026-12-03 23:53+03:00 (PHP 8.4.28, opcache on): `perf:blade:warm` of 500 anonymous components, each run in a fresh PHP process: cold 313-355 ms compile time (361-434 ms for the command), after one changed component 301-375 ms (354-463 ms). The incremental build could save at most about 0.35 s per deploy; the item's bar is a few seconds.
 Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Context
@@ -28,7 +30,7 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 - [ ] **Measure first.** Time a cold and a one-change `perf:blade:warm` run, and write both numbers into this file's `Need:` line.
 - [ ] **Key each compiled artifact** by the component's resolved path, its content hash, its dependencies, the framework and package versions, and the Blade settings (`BladeConfig` rules).
 - [ ] **Reuse an artifact** whose key did not change; compile only the changed ones.
-- [ ] **Publish the bundle atomically** (write a new file, then rename), so a worker never loads a half-written bundle.
+- [x] **Publish the bundle atomically** (write a new file, then rename), so a worker never loads a half-written bundle. Already true: `BladeBundleCompiler::compile()` writes `<bundle>.<pid>.tmp` and renames it.
 - [ ] **Make the same change** in `laravel-blade-optimizer`'s adapter copy (`src/Blade/BladeBundleCompiler.php`, command `blade:warm`), or record why not.
 
 ## Acceptance
@@ -45,3 +47,11 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 ## How to work on this
 
 Start with the measurement in [`docs/backlog/P3-2026-12-03-184502-idea-incremental-blade-bundle-builds.md`](P3-2026-12-03-184502-idea-incremental-blade-bundle-builds.md). If the warm is fast already, archive this file with the number. Else plan it with `/backlog-plan` (size M): key first, reuse second, atomic publish third. Run only the new test file: `vendor/bin/pest tests/Feature/IncrementalBladeBundleTest.php`; then `vendor/bin/pint --test` and `vendor/bin/phpstan analyse` on the changed files.
+
+## Measurement (2026-12-03, the reason for the archive)
+
+- Method: 500 generated anonymous components (each: `@props` with 4 keys, an `@php` line, an attribute merge, `@if`, `@foreach`, `@isset($slot)`, a translated footer; 2,043 KB bundle) under one optimized path. Each run is a fresh PHP process that boots Testbench and calls `perf:blade:warm --path=<dir> --output=<file>`; the time is the command's own `Compiled ... in N ms` value and the wall time of the `Artisan::call()`.
+- Run: PHP 8.4.28, `opcache.enable_cli=1`, `opcache.file_update_protection=0`. 3 cold runs, then one component changed, then 3 more runs.
+- Result: cold 322, 355, 313 ms compile time (434, 406, 361 ms command); after one change 301, 317, 375 ms (354, 368, 463 ms). About 0.65 ms per component, so even 2,000 components take about 1.3 s.
+- A key store would add a file to deploy and to clear, and a missed key input would serve stale compiled code. For at most about 0.35 s per deploy of 500 components, that risk is not worth it.
+- Decision: archive, as the item's own rule says ("If the warm is fast already, archive this file with the number"). No code changed.

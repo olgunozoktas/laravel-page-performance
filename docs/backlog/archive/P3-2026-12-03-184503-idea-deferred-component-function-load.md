@@ -3,9 +3,11 @@
 Created: 2026-12-03 18:45:03
 Priority: **P3** (a micro gain per skipped component; the gain is an estimate)
 GitHub Issue: [#74](https://github.com/olgunozoktas/laravel-page-performance/issues/74)
-Tags: idea, back-end
+Archived: 2026-12-03 — not planned: the measured gain is under the noise limit of about 3% (see Measurement).
+Tags: idea, go, back-end
+Approved: 2026-12-03
 Group: Blade optimizer
-Need: not measured: add a `bin/benchmark --suite=blade` case with a view whose components sit in `@if` branches that are false, and compare the time with and without the hoisted load; the idea is worth it when the gain is more than noise (about 3%).
+Need: measured 2026-12-03 23:08+03:00 (PHP 8.4.28, opcache on, paired A/B): 81 ns saved per render (2.72%) on a 2963 ns view with 4 rendered components and 4 components in a false `@if`; under the noise limit of about 3%.
 Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Context
@@ -25,7 +27,7 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Items
 
-- [ ] **Measure first.** Add the benchmark case with conditional components to `src/Benchmark/Cases/`, run `php -d opcache.enable_cli=1 bin/benchmark --suite=blade --runs=9`, and write the number into this file's `Need:` line.
+- [x] **Measure first.** Add the benchmark case with conditional components to `src/Benchmark/Cases/`, run `php -d opcache.enable_cli=1 bin/benchmark --suite=blade --runs=9`, and write the number into this file's `Need:` line.
 - [ ] **Find conditional-only calls** at compile time in `BladeCallEmitter.php`: a component whose every call is inside a control-flow block.
 - [ ] **Emit the load guard at the call site** for those components, and also on a memo miss. Keep the hoisted guard for unconditional and repeated calls.
 - [ ] **Sync** with `bin/sync-blade-optimizer --apply`.
@@ -45,3 +47,11 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 ## How to work on this
 
 Start with the benchmark case in [`docs/backlog/P3-2026-12-03-184503-idea-deferred-component-function-load.md`](P3-2026-12-03-184503-idea-deferred-component-function-load.md). If the gain is under noise, archive this file with the number. Else build it in `BladeCallEmitter.php`, then sync. Run only the new test file: `vendor/bin/pest tests/Feature/DeferredFunctionLoadTest.php`; then `vendor/bin/pint --test`, `vendor/bin/phpstan analyse` on the changed files, and `bin/sync-blade-optimizer --check`.
+
+## Measurement (2026-12-03, the reason for the archive)
+
+- Method: one view with 4 unconditional components and 4 components inside `@if ($isAdmin)` with `$isAdmin = false`. View A is the compiled view of today (8 hoisted `function_exists` guards). View B is the same compiled view without the 4 guards of the skipped components (the result that a deferred guard gives, because the false branch never reaches a call-site guard). HTML parity of A and B: exact.
+- Run: PHP 8.4.28, `opcache.enable_cli=1`, `opcache.file_update_protection=0` (else OPcache does not cache a new file in its first 2 seconds and the larger view A compiles again on each include, which gave a false 6–10% gain). 2,000 warm-up pairs, then 81 rounds of 500 renders each, A and B in alternating order. The machine load was about 19 on 14 cores.
+- Result: median render A 2963 ns, B 2882 ns; median paired gain 81 ns (2.72%), interquartile range 26–129 ns. One `function_exists` probe costs 16–30 ns, so the gain is the 4 probes and nothing more.
+- On a real page (milliseconds per request) the gain is far below 0.1%. With the warmed bundle (`blade:warm`) every component function is defined at worker boot, so a deferred guard saves only the probe. Without the bundle, on PHP-FPM, a skipped component costs one `compileFunction()` check (about 1.7 µs measured) and one `require_once` per request; the bundle already removes that cost for every component, used or not.
+- Decision: archive, as the item's own rule says ("Drop the idea if the benchmark shows no gain over noise"). No code changed.
