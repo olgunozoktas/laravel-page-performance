@@ -3,7 +3,8 @@
 Created: 2026-12-03 18:45:00
 Priority: **P3** (size L with an estimated gain only; it needs a measured render cost and a split into tasks first)
 GitHub Issue: [#72](https://github.com/olgunozoktas/laravel-page-performance/issues/72)
-Tags: idea, back-end, security
+Tags: idea, go, back-end, security
+Approved: 2026-12-03
 Group: HTTP helpers
 Need: not measured: run `php artisan perf:requests` on a public, versioned route of a real application and record the median render time; the idea is worth it only when that time is more than about 20 ms and the route is the same for every visitor.
 Status legend: `- [ ]` = to do, `- [x]` = implemented

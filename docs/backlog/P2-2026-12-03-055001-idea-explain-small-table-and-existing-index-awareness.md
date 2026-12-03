@@ -3,7 +3,8 @@
 GitHub Issue: [#65](https://github.com/olgunozoktas/laravel-page-performance/issues/65)
 Created: 2026-12-03 (UTC)
 Priority: **P2**
-Tags: idea, back-end, database
+Tags: idea, go, back-end, database
+Approved: 2026-12-03
 Group: Query profiling
 Need: measured 2026-12-03 05:23+03:00 on a 253-page PostgreSQL Laravel application via `php artisan perf:pages --explain` — PostgreSQL planners intentionally choose `Seq Scan` on tiny tables (such as a 1-row `sessions` table or a 20-row lookup table) even when a primary key or secondary index exists, inflating `FULL-TABLE-SCAN` counts with non-actionable noise.
 Status legend: `- [ ]` = to do, `- [x]` = implemented

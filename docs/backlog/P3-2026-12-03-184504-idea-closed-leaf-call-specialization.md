@@ -3,7 +3,8 @@
 Created: 2026-12-03 18:45:04
 Priority: **P3** (a micro gain per eligible call; the gain is an estimate and the parity risk is high)
 GitHub Issue: [#75](https://github.com/olgunozoktas/laravel-page-performance/issues/75)
-Tags: idea, back-end
+Tags: idea, go, back-end
+Approved: 2026-12-03
 Group: Blade optimizer
 Need: not measured: add a `bin/benchmark --suite=blade` case with a leaf component called with only literal and bound keys, and compare the time with the general path; the idea is worth it when the gain is more than noise (about 3%).
 Status legend: `- [ ]` = to do, `- [x]` = implemented

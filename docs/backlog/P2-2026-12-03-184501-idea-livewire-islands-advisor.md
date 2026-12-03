@@ -3,7 +3,8 @@
 Created: 2026-12-03 18:45:01
 Priority: **P2** (it builds on data that the sweep already collects, and Livewire pages are the main users of this package; not P1 because the gain is an estimate)
 GitHub Issue: [#71](https://github.com/olgunozoktas/laravel-page-performance/issues/71)
-Tags: idea, back-end
+Tags: idea, go, back-end
+Approved: 2026-12-03
 Group: Livewire advice
 Need: not measured: on a real Livewire 4 application, record with `php artisan perf:pages --json` how many components have one region that takes most of the render time while an action changes another region; the idea is worth it when such components exist on the changed pages.
 Status legend: `- [ ]` = to do, `- [x]` = implemented

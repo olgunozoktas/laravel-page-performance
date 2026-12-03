@@ -3,7 +3,8 @@
 GitHub Issue: [#66](https://github.com/olgunozoktas/laravel-page-performance/issues/66)
 Created: 2026-12-03 (UTC)
 Priority: **P3**
-Tags: idea, back-end
+Tags: idea, go, back-end
+Approved: 2026-12-03
 Group: Blade optimizer
 Need: measured 2026-12-03 05:36+03:00 via `php artisan perf:blade-parity --ignore-whitespace` on a Laravel + Livewire application with `minifyWhitespace(true)` enabled — pages with 100% identical markup still reported `DIFF` because `minifyWhitespace(true)` intentionally strips non-conditional HTML comments (`<!-- section -->`) and widgets generate per-request random DOM IDs (`id="widget-Ab3x9Z"`).
 Status legend: `- [ ]` = to do, `- [x]` = implemented
