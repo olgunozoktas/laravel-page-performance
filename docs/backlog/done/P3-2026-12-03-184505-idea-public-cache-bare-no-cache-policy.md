@@ -3,6 +3,7 @@
 Created: 2026-12-03 18:45:05
 Priority: **P3** (an accepted residual from a review: the other guards cover personal pages, and apps can opt out with `no-store` or `private`)
 GitHub Issue: [#76](https://github.com/olgunozoktas/laravel-page-performance/issues/76)
+Done: 2026-12-03 — branch `fix/keep-bare-no-cache-policy`: `hasAppCachePolicy()` reads the raw directives, with the fallback; next release after v0.12.0
 Tags: idea, go, back-end, security
 Approved: 2026-12-03
 Group: HTTP helpers
@@ -29,9 +30,9 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 ## Items
 
 - [x] **Choose one way** to see the app's own policy (the decision below).
-- [ ] **Implement it** in `AddPerformanceHints::hasAppCachePolicy()`.
-- [ ] **Add the case** `'no-cache'` to the policy dataset in `tests/Feature/HintsSafetyProfilerListenersAndMemoTest.php` (and the same case in `laravel-blade-optimizer`'s `tests/Feature/HintsSafetyAndMemoTest.php`).
-- [ ] **Remove the limit** from `README.md` (both packages) and from `laravel-blade-optimizer`'s agent skill, then sync.
+- [x] **Implement it** in `AddPerformanceHints::hasAppCachePolicy()`.
+- [x] **Add the case** `'no-cache'` to the policy dataset in `tests/Feature/HintsSafetyProfilerListenersAndMemoTest.php` (and the same case in `laravel-blade-optimizer`'s `tests/Feature/HintsSafetyAndMemoTest.php`).
+- [x] **Remove the limit** from `README.md` (both packages) and from `laravel-blade-optimizer`'s agent skill, then sync.
 
 ## Acceptance
 

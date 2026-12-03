@@ -79,7 +79,36 @@ it('keeps an explicit private, no-store or no-cache policy that the app set', fu
 
     expect($header)->not->toContain('public')
         ->and($header)->toContain(explode(',', $policy)[0]);
-})->with(['no-store', 'private, max-age=30', 'no-cache, must-revalidate']);
+})->with(['no-store', 'private, max-age=30', 'no-cache, must-revalidate', 'no-cache']);
+
+it('keeps a bare no-cache that the app set, by its raw directives, not the computed header', function (): void {
+    $response = new Response('<html><body>Feed</body></html>', 200);
+    $response->headers->set('Cache-Control', 'no-cache');
+
+    expect((string) $response->headers->get('Cache-Control'))->toBe('no-cache, private')
+        ->and(publicCacheFor(Request::create('/feed'), $response))->toBe('no-cache, private');
+});
+
+it('still public-caches a page whose only cache header is Symfony\'s Last-Modified default', function (): void {
+    $response = new Response('<html><body>Docs</body></html>', 200);
+    $response->setLastModified(new DateTimeImmutable('2026-01-01 00:00:00'));
+
+    expect(publicCacheFor(Request::create('/docs'), $response))->toContain('public')
+        ->toContain('max-age=60');
+});
+
+it('falls back to the computed header when Symfony keeps no raw directives', function (): void {
+    (new ReflectionProperty(AddPerformanceHints::class, 'rawCacheControlReader'))->setValue(null, false);
+
+    $bare = new Response('<html><body>Feed</body></html>', 200);
+    $bare->headers->set('Cache-Control', 'no-cache');
+    $noStore = new Response('<html><body>Account</body></html>', 200);
+    $noStore->headers->set('Cache-Control', 'no-store');
+
+    expect(publicCacheFor(Request::create('/feed'), $bare))->toContain('public')
+        ->and(publicCacheFor(Request::create('/account'), $noStore))->not->toContain('public')
+        ->and(publicCacheFor(Request::create('/about')))->toContain('public');
+});
 
 it('never public-caches a request with an Authorization header', function (): void {
     $request = Request::create('/api-page', server: ['HTTP_AUTHORIZATION' => 'Bearer token']);
