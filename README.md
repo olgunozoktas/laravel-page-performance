@@ -57,7 +57,7 @@ Livewire is **optional**. Without it you get every page-level metric, the Blade 
 ### Included Capabilities
 
 - **Production Blade & HTML Runtime:** parent `.blade.php` fast `EncodedHtmlEscaper` echoes (`2.45x` faster flat Blade views), safe `@perfCache` fragment caching (CSRF/Livewire/CSP-nonce guarded), direct CV `@props` compiler (no `extract()`), preamble hoisting, single-echo slot `ob_start()` elision, zero-`BladeSlot` string slots, multi-key bagless `BladeAttributeRenderer`, inline 1-prop scalar memo, `View::share()` parity, dynamic pass-through folding (`autoSafeFold`), `@unblaze`, `FoldManifest`, collection-free `BladeAttributeBag`, single-file OPcache bundle (`perf:blade:warm`), compile-time HTML compaction (`BladeWhitespaceCompactor`), `DeduplicateSvgIcons`, `AddPerformanceHints` (with `auto_early_hints`), `AddWeakEtag`, `@perfVitals`, and Speculation Rules.
-- **Profiling, Audits & Benchmarks:** `perf:pages` / `perf:requests` (`--queries`, `--explain`, Eloquent hydration & lazy-load tracking, Cache profiling, JS/CSS bundle budgets, extended LCP/INP/CLS checks), `perf:doctor`, `perf:vitals`, `perf:benchmark` (20 built-in benchmarks), `perf:blade-parity`, `perf:blade-plan`, 29-rule PHP/Rust `perf:audit`, and the unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`).
+- **Profiling, Audits & Benchmarks:** `perf:pages` / `perf:requests` (`--queries`, `--explain`, Eloquent hydration & lazy-load tracking, Cache profiling, JS/CSS bundle budgets, extended LCP/INP/CLS checks), `perf:doctor`, `perf:vitals`, `perf:benchmark` (21 built-in benchmarks), `perf:blade-parity`, `perf:blade-plan`, 29-rule PHP/Rust `perf:audit`, and the unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`).
 
 ## Performance: Previous Versions vs Now (`v0.2.0` → `v0.11.0`)
 
@@ -366,7 +366,7 @@ See [Performance: Previous Versions vs Now](#performance-previous-versions-vs-no
 
 ### Eight edge cases prevented by design
 
-1. **Byte-for-byte compile-tier HTML parity:** incremental nested-component and nested-`<x-slot>` extraction (`BladeSlotExtractor`), conditional-slot fallback to standard Blade, `@props` `??` null fallback, non-`@props` camelCase attribute variables (`AnonymousComponent::data()` parity), compile-time `$__boundKeys` escaping on bound attributes (`@class`, `:class`, `@style`, `:attr`) without double-escaping forwarded `:attributes` or `@props`, and exact `ComponentAttributeBag` key ordering/spacing.
+1. **Byte-for-byte compile-tier HTML parity:** incremental nested-component and nested-`<x-slot>` extraction (`BladeSlotExtractor`), conditional-slot fallback to standard Blade, `@props` `??` null fallback, non-`@props` camelCase attribute variables (`AnonymousComponent::data()` parity), compile-time `$__boundKeys` escaping on bound attributes (`@class`, `:class`, `@style`, `:attr`) without double-escaping forwarded `:attributes` or `@props` (a call without an aware stack, forward, spread or repeated key to a `@props` component that reads `$attributes` sanitizes its bound non-prop values at the call site and skips the runtime loop: 4.9–6.6% faster on `blade.bound-attrs-leaf` and `blade.card-class-merge`, measured 2026-12-03), and exact `ComponentAttributeBag` key ordering/spacing.
 2. **Safe direct CV `@props` compilation (`DirectPropsCompiler`):** verifies every component with `PhpToken::tokenize()` and automatically falls back to `extract()` whenever undeclared named slots (`$header`), self-referential RHS assignments, array `=>` reads, conditional/braceless assignments, post-`foreach` reads, `@props`/`@aware` overlaps, `$app`/`$errors` shadowing, or `@include` appear.
 3. **No `$app` prop shadowing:** `@props(['app'])` extracts user props before setting fallback `$app`, `$errors`, and `$__livewire` defaults.
 4. **Comment-safe `@aware` and `@props`:** Blade comments, `@verbatim`, `@php`, and `<?php` blocks are stripped before directive parsing, so mentioning `@aware` in a comment never breaks compilation.
@@ -667,7 +667,7 @@ php artisan perf:pages --json              # includes queries, Livewire, Blade o
 php artisan perf:requests --queries        # per-request SQL bottleneck breakdown for POST/API requests
 php artisan perf:blade-parity / /dashboard # byte-for-byte HTML parity check (standard Blade vs optimizer)
 php artisan perf:audit                     # static Blade, Livewire, Alpine, and CWV code audit
-php -d opcache.enable_cli=1 artisan perf:benchmark --suite=all          # run all 15 built-in benchmarks with SHA-256 parity checks
+php -d opcache.enable_cli=1 artisan perf:benchmark --suite=all          # run all 21 built-in benchmarks with SHA-256 parity checks
 php -d opcache.enable_cli=1 artisan perf:benchmark --save=/tmp/base.json # save immutable baseline snapshot (Memento)
 php -d opcache.enable_cli=1 artisan perf:benchmark --compare=/tmp/base.json --format=markdown --fail-on-regression=15
 ```
