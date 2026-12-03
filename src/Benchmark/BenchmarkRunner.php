@@ -13,9 +13,17 @@ use Olgun\PagePerformance\OpcacheState;
  *
  * Pattern: **Facade** — shields CLI commands and host scripts from sampling
  * setup, environment capture, and per-case orchestration.
+ *
+ * During a run it sets `opcache.file_update_protection` to `0` and then puts
+ * the old value back. With the PHP default (2 seconds), OPcache does not cache
+ * a compiled view that is younger than 2 seconds, so a case that compiles its
+ * views at run time includes them uncached, and two runs with different values
+ * give a false difference (up to 9% on `blade.button-multikey-merge`).
  */
 final readonly class BenchmarkRunner
 {
+    public const FILE_UPDATE_PROTECTION = 'opcache.file_update_protection';
+
     /**
      * @param  list<BenchmarkCase>  $cases
      * @param  (callable(BenchmarkResult): void)|null  $onCaseComplete
@@ -27,21 +35,33 @@ final readonly class BenchmarkRunner
         float $scale = 1.0,
         ?callable $onCaseComplete = null,
     ): BenchmarkBaseline {
-        $results = [];
+        $previous = ini_get(self::FILE_UPDATE_PROTECTION);
 
-        foreach ($cases as $case) {
-            $result = $case->execute($runs, $warmup, $scale);
-            $results[$result->id] = $result;
-
-            if ($onCaseComplete !== null) {
-                $onCaseComplete($result);
-            }
+        if ($previous !== false && $previous !== '0') {
+            ini_set(self::FILE_UPDATE_PROTECTION, '0');
         }
 
-        return new BenchmarkBaseline(
-            meta: self::captureMeta($runs, $warmup, $scale),
-            results: $results,
-        );
+        try {
+            $results = [];
+
+            foreach ($cases as $case) {
+                $result = $case->execute($runs, $warmup, $scale);
+                $results[$result->id] = $result;
+
+                if ($onCaseComplete !== null) {
+                    $onCaseComplete($result);
+                }
+            }
+
+            return new BenchmarkBaseline(
+                meta: self::captureMeta($runs, $warmup, $scale),
+                results: $results,
+            );
+        } finally {
+            if ($previous !== false && $previous !== '0') {
+                ini_set(self::FILE_UPDATE_PROTECTION, $previous);
+            }
+        }
     }
 
     /**
@@ -57,6 +77,7 @@ final readonly class BenchmarkRunner
             'php_version' => PHP_VERSION,
             'os' => PHP_OS_FAMILY,
             'opcache_cli' => $opcacheEnabled,
+            'opcache_file_update_protection' => self::fileUpdateProtection(),
             'load_warning' => $load->warning(),
             'runs' => max(1, $runs),
             'warmup' => max(1, $warmup),
@@ -64,6 +85,14 @@ final readonly class BenchmarkRunner
             'git_commit' => self::gitValue('rev-parse --short HEAD'),
             'git_branch' => self::gitValue('rev-parse --abbrev-ref HEAD'),
         ];
+    }
+
+    /** The seconds of `opcache.file_update_protection` now, or null when OPcache is not loaded. */
+    private static function fileUpdateProtection(): ?int
+    {
+        $value = ini_get(self::FILE_UPDATE_PROTECTION);
+
+        return $value === false ? null : (int) $value;
     }
 
     private static function gitValue(string $args): ?string
