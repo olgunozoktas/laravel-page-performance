@@ -84,6 +84,13 @@ final class ExternalBladeBridge
         }
     }
 
+    public static function optimizeEchoes(bool $enabled = true): void
+    {
+        if (self::isInstalled() && method_exists(self::$optimizerClass, 'optimizeEchoes')) {
+            self::$optimizerClass::optimizeEchoes($enabled);
+        }
+    }
+
     public static function flushState(): void
     {
         if (self::isInstalled()) {
@@ -122,6 +129,10 @@ final class ExternalBladeBridge
 
         if ($config->shouldUsePersistentMemo() && method_exists($target, 'persistentMemo')) {
             $target->persistentMemo(true);
+        }
+
+        if (! $config->shouldOptimizeEchoes() && method_exists(self::$optimizerClass, 'optimizeEchoes')) {
+            self::$optimizerClass::optimizeEchoes(false);
         }
 
         if (method_exists($target, 'in')) {

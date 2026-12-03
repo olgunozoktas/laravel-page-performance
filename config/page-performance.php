@@ -178,6 +178,8 @@ return [
      */
     'blade' => [
         'enabled' => env('PAGE_PERFORMANCE_BLADE_ENABLED', true),
+        'optimize_echoes' => env('PAGE_PERFORMANCE_BLADE_OPTIMIZE_ECHOES', true),
+        'fragment_cache' => env('PAGE_PERFORMANCE_BLADE_FRAGMENT_CACHE', true),
         'auto_vendor_anonymous' => false,
         'minify_whitespace' => false,
         'auto_safe_fold' => false,

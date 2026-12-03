@@ -9,10 +9,12 @@ use Olgun\PagePerformance\Benchmark\Cases\BladeAttributeBagCase;
 use Olgun\PagePerformance\Benchmark\Cases\BladeCompilationCase;
 use Olgun\PagePerformance\Benchmark\Cases\CodeAuditorCase;
 use Olgun\PagePerformance\Benchmark\Cases\EloquentCacheExplainCase;
+use Olgun\PagePerformance\Benchmark\Cases\FragmentCacheCase;
 use Olgun\PagePerformance\Benchmark\Cases\HtmlAuditorCase;
 use Olgun\PagePerformance\Benchmark\Cases\HtmlWhitespaceCompactorCase;
 use Olgun\PagePerformance\Benchmark\Cases\LcpClsBundleEtagCase;
 use Olgun\PagePerformance\Benchmark\Cases\PageReportCase;
+use Olgun\PagePerformance\Benchmark\Cases\ParentBladeEchoCase;
 use Olgun\PagePerformance\Benchmark\Cases\PhpCodeRulesCase;
 use Olgun\PagePerformance\Benchmark\Cases\QueryBottleneckCase;
 use Olgun\PagePerformance\Benchmark\Cases\SvgSpriteDeduplicatorCase;
@@ -180,6 +182,8 @@ final class BenchmarkRegistry
                 autoSafeFold: true,
             ),
             new BladeAttributeBagCase,
+            new ParentBladeEchoCase,
+            new FragmentCacheCase,
             new HtmlWhitespaceCompactorCase,
             new SvgSpriteDeduplicatorCase,
             new HtmlAuditorCase,
