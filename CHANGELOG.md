@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.1
 
 - **Fast `EncodedHtmlEscaper` in `FoldPlaceholderEngine` (`FoldPlaceholderEngine`, `BladeFolder`, `BladeCompiler`, `PagePerformanceServiceProvider`, `#53`):**
   - Emits `BladeEscaper::callablePhp()` (`EncodedHtmlEscaper::escape()` on Laravel 13+, `BladeEscaper::escape()` on Laravel 12) for dynamically folded bound props and bound pass-through attributes whenever standard Blade echo format is active (falling back cleanly to custom `Blade::setEchoFormat()` otherwise), eliminating per-prop `e()` / `EncodedHtmlString` closure allocations (`1.29×` / `-22.3%` faster `blade.fold-dynamic-passthrough` with 100% byte-for-byte parity).

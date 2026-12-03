@@ -5,7 +5,7 @@ Done: 2026-12-03 (UTC) — emitted `BladeEscaper::callablePhp()` (`EncodedHtmlEs
 Created: 2026-12-02 (UTC)
 Priority: **P2**
 Tags: idea, go, back-end
-Approved: 2026-12-03 (UTC) — "önerileri de yap"
+Approved: 2026-12-03 (UTC)
 Group: Blade optimizer
 Need: measured 2026-12-03 01:08+03:00 via `php -d opcache.enable_cli=1 bin/benchmark --suite=blade --runs=3 --scale=0.5` — `blade.fold-dynamic-passthrough` ran at `0.92 us/op` (`2.307 ms` CPU for 2,500 ops), versus `0.25 us/op` for `blade.leaf-static-slot` and `0.42 us/op` for `blade.self-closing-leaf`, because `FoldPlaceholderEngine.php` lines 187 and 254 still emit `e(...)` and `{{ expr }}` (which Laravel 13 compiles to `e()`, allocating `EncodedHtmlString` + closures per dynamic prop/attribute) instead of `EncodedHtmlEscaper::escape(...)`.
 Status legend: `- [ ]` = to do, `- [x]` = implemented
