@@ -2,11 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Olgun\PagePerformance\Audit\CodeAuditor;
@@ -15,6 +17,8 @@ use Olgun\PagePerformance\Eloquent\EloquentProfiler;
 use Olgun\PagePerformance\MeasurableRoute;
 use Olgun\PagePerformance\PageMeasurer;
 use Olgun\PagePerformance\PageReport;
+use Olgun\PagePerformance\Queries\ExplainIndexAdvisor;
+use Olgun\PagePerformance\Queries\ExplainTableCatalog;
 use Olgun\PagePerformance\Queries\QueryExplainAnalyzer;
 
 final class PerfSlice1Author extends Model
@@ -76,6 +80,8 @@ afterEach(function (): void {
     Schema::dropIfExists('perf_slice1_authors');
     config()->set('page-performance.hydration_threshold', 500);
     config()->set('page-performance.cache_duplicate_threshold', 3);
+    config()->set('page-performance.explain_min_rows', 100);
+    ExplainTableCatalog::flush();
 });
 
 it('captures exact Eloquent lazy-loading relations, model hydration, duplicate cache reads, and restores lazy-loading state', function (): void {
@@ -170,6 +176,94 @@ it('enforces read-only safety in QueryExplainAnalyzer and parses SQLite, MySQL, 
         'select id from orders where customer_id = ? and status = ? order by created_at desc',
         'orders',
     ))->toBe('Consider index on orders(customer_id, status, created_at)');
+});
+
+it('labels a scan of a tiny table SMALL-TABLE-SCAN and keeps a big or unknown table a FULL-TABLE-SCAN', function (): void {
+    $pgsql = QueryExplainAnalyzer::parsePgsqlPlan([
+        'Node Type' => 'Nested Loop',
+        'Plans' => [
+            ['Node Type' => 'Seq Scan', 'Relation Name' => 'sessions', 'Plan Rows' => 1],
+            ['Node Type' => 'Seq Scan', 'Relation Name' => 'orders', 'Plan Rows' => 1, 'Filter' => '(status = $1)'],
+        ],
+    ]);
+
+    // A filtered scan's Plan Rows counts the rows after the filter, so it never stands for the table size.
+    expect($pgsql['table_rows'])->toBe(['sessions' => 1]);
+
+    $classified = QueryExplainAnalyzer::classifySmallTables($pgsql['flags'], $pgsql['tables_scanned'], $pgsql['table_rows'], 100);
+    expect($classified)->toBe([
+        'flags' => ['FULL-TABLE-SCAN', 'SMALL-TABLE-SCAN'],
+        'tables_scanned' => ['orders'],
+        'small_tables' => ['sessions'],
+    ]);
+
+    $mysql = QueryExplainAnalyzer::parseMysqlPlan([
+        ['table' => 'countries', 'type' => 'ALL', 'key' => null, 'rows' => 20, 'Extra' => 'Using filesort'],
+    ]);
+    expect($mysql['table_rows'])->toBe(['countries' => 20])
+        ->and(QueryExplainAnalyzer::classifySmallTables($mysql['flags'], $mysql['tables_scanned'], $mysql['table_rows'], 100))
+        ->toBe(['flags' => ['SMALL-TABLE-SCAN', 'USING-FILESORT'], 'tables_scanned' => [], 'small_tables' => ['countries']])
+        ->and(QueryExplainAnalyzer::classifySmallTables($mysql['flags'], $mysql['tables_scanned'], $mysql['table_rows'], 20)['flags'])
+        ->toBe(['FULL-TABLE-SCAN', 'USING-FILESORT'])
+        ->and(QueryExplainAnalyzer::classifySmallTables($mysql['flags'], $mysql['tables_scanned'], ['countries' => 20], 0)['flags'])
+        ->toBe(['FULL-TABLE-SCAN', 'USING-FILESORT'])
+        ->and(QueryExplainAnalyzer::classifySmallTables(['FULL-TABLE-SCAN'], ['orders'], [], 100)['flags'])
+        ->toBe(['FULL-TABLE-SCAN']);
+});
+
+it('asks PostgreSQL for a table size once, and only for a table the plan gives no size for', function (): void {
+    $connection = Mockery::mock(ConnectionInterface::class);
+    $connection->shouldReceive('selectOne')
+        ->once()
+        ->with('select reltuples::bigint as estimate from pg_class where oid = to_regclass(?)', ['orders'])
+        ->andReturn((object) ['estimate' => 12]);
+
+    $rows = QueryExplainAnalyzer::knownTableRows(['sessions', 'orders'], ['sessions' => 1], $connection, 'pgsql');
+    $again = QueryExplainAnalyzer::knownTableRows(['orders'], [], $connection, 'pgsql');
+
+    expect($rows)->toBe(['sessions' => 1, 'orders' => 12])
+        ->and($again)->toBe(['orders' => 12])
+        ->and(QueryExplainAnalyzer::knownTableRows(['orders'], [], Mockery::mock(ConnectionInterface::class), 'sqlite'))->toBe([]);
+});
+
+it('gives no table size for a never-analyzed PostgreSQL table or a failed catalog lookup', function (): void {
+    $neverAnalyzed = Mockery::mock(ConnectionInterface::class);
+    $neverAnalyzed->shouldReceive('selectOne')->once()->andReturn((object) ['estimate' => -1]);
+    $failing = Mockery::mock(ConnectionInterface::class);
+    $failing->shouldReceive('selectOne')->once()->andThrow(new RuntimeException('permission denied for pg_class'));
+
+    expect(ExplainTableCatalog::estimatedRows($neverAnalyzed, 'pgsql', 'drafts'))->toBeNull()
+        ->and(ExplainTableCatalog::estimatedRows($failing, 'pgsql', 'audit_logs'))->toBeNull();
+});
+
+it('suggests no index that an existing index already starts with', function (): void {
+    expect(ExplainIndexAdvisor::coveredByExistingIndex(['customer_id', 'status'], [['id'], ['Customer_ID', 'status', 'created_at']]))->toBeTrue()
+        ->and(ExplainIndexAdvisor::coveredByExistingIndex(['customer_id', 'status'], [['status', 'customer_id']]))->toBeFalse()
+        ->and(ExplainIndexAdvisor::coveredByExistingIndex(['customer_id', 'status'], [['customer_id']]))->toBeFalse()
+        ->and(ExplainIndexAdvisor::coveredByExistingIndex([], [['customer_id']]))->toBeFalse();
+
+    $sql = 'select * from perf_slice1_articles where title like ?';
+    $before = QueryExplainAnalyzer::explainQuery($sql, ['%x%']);
+
+    expect($before['flags'] ?? [])->toContain('FULL-TABLE-SCAN')
+        ->and($before['index_suggestion'] ?? null)->toBe('Consider index on perf_slice1_articles(title)');
+
+    Schema::table('perf_slice1_articles', function (Blueprint $table): void {
+        $table->index(['title', 'status']);
+    });
+
+    // The catalog keeps each table's indexes for the sweep: a new index shows after a flush.
+    expect(ExplainTableCatalog::indexColumns(DB::connection(), 'perf_slice1_articles'))->not->toContain(['title', 'status']);
+    ExplainTableCatalog::flush();
+    expect(ExplainTableCatalog::indexColumns(DB::connection(), 'perf_slice1_articles'))->toContain(['title', 'status']);
+
+    $after = QueryExplainAnalyzer::explainQuery($sql, ['%x%']);
+
+    expect($after)->not->toBeNull()
+        ->and($after['flags'] ?? [])->toContain('FULL-TABLE-SCAN')
+        ->and($after['small_tables'] ?? null)->toBe([])
+        ->and($after)->toHaveKey('index_suggestion')
+        ->and($after['index_suggestion'] ?? null)->toBeNull();
 });
 
 it('detects plain PHP database, cache, HTTP, config, and queue performance anti-patterns without false positives', function (): void {

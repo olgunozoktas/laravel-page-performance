@@ -66,6 +66,14 @@ return [
     'slow_query_ms' => (float) env('PAGE_PERFORMANCE_SLOW_QUERY_MS', 50.0),
 
     /*
+     * `--explain`: a sequentially scanned table with fewer estimated rows than this is a
+     * `SMALL-TABLE-SCAN` (information: a planner reads a tiny table in full even with an index),
+     * not a `FULL-TABLE-SCAN`. The estimate comes from MySQL's `EXPLAIN` rows, PostgreSQL's
+     * unfiltered `Plan Rows` or `pg_class.reltuples`; SQLite gives none. 0 keeps every scan.
+     */
+    'explain_min_rows' => (int) env('PAGE_PERFORMANCE_EXPLAIN_MIN_ROWS', 100),
+
+    /*
      * Maximum hydrated Eloquent models per request before flagging
      * `model-hydration-heavy` (bulk data fetch / missing select/pagination).
      */

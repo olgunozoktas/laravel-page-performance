@@ -1,6 +1,7 @@
 # Classify tiny-table and already-indexed sequential scans separately in `QueryExplainAnalyzer`
 
 GitHub Issue: [#65](https://github.com/olgunozoktas/laravel-page-performance/issues/65)
+Done: 2026-12-03 — branch `feat/explain-small-table-and-index-awareness`: `SMALL-TABLE-SCAN` under `explain_min_rows` (default 100), `ExplainTableCatalog` row and index lookups, no advice for an index that exists; next release after v0.12.0
 Created: 2026-12-03 (UTC)
 Priority: **P2**
 Tags: idea, go, back-end, database
@@ -17,9 +18,9 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Items
 
-- [ ] Capture `Plan Rows` in `QueryExplainAnalyzer::parsePgsqlPlan()` and `rows` in `parseMysqlPlan()`, introducing a configurable `explain_min_rows` threshold (default e.g. `100`, `0` to include all) so tiny tables are labeled `SMALL-TABLE-SCAN` instead of `FULL-TABLE-SCAN`.
-- [ ] Add a read-only driver-specific index lookup (cached once per connection/table per sweep) so `ExplainIndexAdvisor` skips suggesting an index whose leading columns are already covered by an existing index.
-- [ ] Add unit/feature tests in `tests/Feature/EloquentCacheExplainAndPhpAuditTest.php` covering `Plan Rows` classification and existing-index suppression.
+- [x] Capture `Plan Rows` in `QueryExplainAnalyzer::parsePgsqlPlan()` and `rows` in `parseMysqlPlan()`, introducing a configurable `explain_min_rows` threshold (default e.g. `100`, `0` to include all) so tiny tables are labeled `SMALL-TABLE-SCAN` instead of `FULL-TABLE-SCAN`.
+- [x] Add a read-only driver-specific index lookup (cached once per connection/table per sweep) so `ExplainIndexAdvisor` skips suggesting an index whose leading columns are already covered by an existing index.
+- [x] Add unit/feature tests in `tests/Feature/EloquentCacheExplainAndPhpAuditTest.php` covering `Plan Rows` classification and existing-index suppression.
 
 ## Acceptance
 
