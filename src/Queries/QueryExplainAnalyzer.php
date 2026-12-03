@@ -87,8 +87,15 @@ final readonly class QueryExplainAnalyzer
             return null;
         }
 
-        $suggestion = $parsed['tables_scanned'] !== []
-            ? self::suggestIndex($sql, $parsed['tables_scanned'][0])
+        $primaryTable = $parsed['tables_scanned'][0] ?? null;
+        $scanMeta = $primaryTable !== null ? ($parsed['scan_meta'][$primaryTable] ?? null) : null;
+        $suggestion = $primaryTable !== null
+            ? ExplainIndexAdvisor::suggest(
+                $sql,
+                $primaryTable,
+                $scanMeta['alias'] ?? null,
+                $scanMeta['filter'] ?? null,
+            )
             : null;
 
         return [
@@ -237,25 +244,39 @@ final readonly class QueryExplainAnalyzer
      * Parse decoded PostgreSQL `EXPLAIN (FORMAT JSON)` plan tree.
      *
      * @param  array<string, mixed>  $planNode
-     * @return array{flags: list<string>, tables_scanned: list<string>, summary: string}
+     * @return array{flags: list<string>, tables_scanned: list<string>, scan_meta: array<string, array{alias: ?string, filter: ?string}>, summary: string}
      */
     public static function parsePgsqlPlan(array $planNode): array
     {
         $flags = [];
         $tables = [];
+        $scanMeta = [];
         $nodes = [];
+        $seqScanLabels = [];
 
-        $walk = static function (array $node) use (&$walk, &$flags, &$tables, &$nodes): void {
+        $walk = static function (array $node) use (&$walk, &$flags, &$tables, &$scanMeta, &$nodes, &$seqScanLabels): void {
             $type = is_string($node['Node Type'] ?? null) ? $node['Node Type'] : '';
             $rel = is_string($node['Relation Name'] ?? null) ? $node['Relation Name'] : '';
 
             if ($type !== '') {
-                $nodes[] = $rel !== '' ? "{$type}({$rel})" : $type;
+                $label = $rel !== '' ? "{$type}({$rel})" : $type;
+                $nodes[] = $label;
+
+                if ($type === 'Seq Scan' && $rel !== '') {
+                    $seqScanLabels[$label] = true;
+                }
             }
 
             if ($type === 'Seq Scan' && $rel !== '') {
                 $flags['FULL-TABLE-SCAN'] = true;
                 $tables[] = $rel;
+
+                if (! isset($scanMeta[$rel])) {
+                    $scanMeta[$rel] = [
+                        'alias' => is_string($node['Alias'] ?? null) ? $node['Alias'] : null,
+                        'filter' => is_string($node['Filter'] ?? null) ? $node['Filter'] : null,
+                    ];
+                }
             } elseif ($type === 'Sort') {
                 $flags['USING-FILESORT'] = true;
             } elseif ($type === 'Materialize' || $type === 'HashAggregate') {
@@ -273,51 +294,33 @@ final readonly class QueryExplainAnalyzer
 
         $walk($planNode);
 
+        $topNodes = array_slice($nodes, 0, 5);
+
+        // Ensure nested Seq Scan tables are visible in the summary even when deeper than depth 5.
+        foreach (array_keys($seqScanLabels) as $scanLabel) {
+            if (! in_array($scanLabel, $topNodes, true)) {
+                $topNodes[] = $scanLabel;
+            }
+        }
+
         return [
             'flags' => array_keys($flags),
             'tables_scanned' => array_values(array_unique($tables)),
-            'summary' => implode(' -> ', array_slice($nodes, 0, 5)),
+            'scan_meta' => $scanMeta,
+            'summary' => implode(' -> ', $topNodes),
         ];
     }
 
     /**
-     * Infer a conservative `CREATE INDEX` hint from `WHERE` and `ORDER BY` columns.
+     * Infer a conservative `CREATE INDEX` hint strictly scoped to `$table`.
      */
-    public static function suggestIndex(string $sql, string $table): ?string
-    {
-        $cols = [];
-
-        if (preg_match('/\bwhere\b(.+?)(?:\border\s+by\b|\bgroup\s+by\b|\blimit\b|$)/is', $sql, $wm) === 1) {
-            if (preg_match_all('/(?:[`"\[]?\w+[`"\]]?\.)?[`"\[]?([a-z_][a-z0-9_]*)[`"\]]?\s*(?:=|!=|<>|<|>|<=|>=|\bin\b|\bis\b|\bbetween\b|\blike\b)/i', $wm[1], $cm) > 0) {
-                foreach ($cm[1] as $col) {
-                    $lower = strtolower($col);
-
-                    if (! in_array($lower, ['and', 'or', 'not', 'null', 'true', 'false', 'select', 'where'], true)) {
-                        $cols[] = $col;
-                    }
-                }
-            }
-        }
-
-        if (preg_match('/\border\s+by\b(.+?)(?:\blimit\b|$)/is', $sql, $om) === 1) {
-            if (preg_match_all('/(?:[`"\[]?\w+[`"\]]?\.)?[`"\[]?([a-z_][a-z0-9_]*)[`"\]]?/i', $om[1], $ocm) > 0) {
-                foreach ($ocm[1] as $col) {
-                    $lower = strtolower($col);
-
-                    if (! in_array($lower, ['asc', 'desc', 'nulls', 'first', 'last', 'rand', 'random'], true)) {
-                        $cols[] = $col;
-                    }
-                }
-            }
-        }
-
-        $cols = array_values(array_unique(array_slice($cols, 0, 4)));
-
-        if ($cols === []) {
-            return null;
-        }
-
-        return sprintf('Consider index on %s(%s)', $table, implode(', ', $cols));
+    public static function suggestIndex(
+        string $sql,
+        string $table,
+        ?string $alias = null,
+        ?string $nodeFilter = null,
+    ): ?string {
+        return ExplainIndexAdvisor::suggest($sql, $table, $alias, $nodeFilter);
     }
 
     /**
@@ -361,7 +364,7 @@ final readonly class QueryExplainAnalyzer
 
     /**
      * @param  list<mixed>  $bindings
-     * @return array{flags: list<string>, tables_scanned: list<string>, summary: string}|null
+     * @return array{flags: list<string>, tables_scanned: list<string>, scan_meta?: array<string, array{alias: ?string, filter: ?string}>, summary: string}|null
      */
     private static function explainPgsql(ConnectionInterface $connection, string $sql, array $bindings): ?array
     {

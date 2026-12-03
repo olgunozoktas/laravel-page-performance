@@ -73,6 +73,17 @@ final readonly class PhpCodeRules
         'send' => true,
     ];
 
+    /** @var array<string, true> */
+    private const array NON_MODEL_ALL_CLASSES = [
+        'Arr' => true, 'Artisan' => true, 'Auth' => true, 'Broadcast' => true, 'Bus' => true,
+        'Cache' => true, 'Carbon' => true, 'Collection' => true, 'Config' => true, 'Cookie' => true,
+        'Crypt' => true, 'DB' => true, 'Event' => true, 'File' => true, 'Gate' => true,
+        'Hash' => true, 'Http' => true, 'Lang' => true, 'Log' => true, 'Mail' => true,
+        'Notification' => true, 'Number' => true, 'Queue' => true, 'RateLimiter' => true, 'Redirect' => true,
+        'Request' => true, 'Response' => true, 'Route' => true, 'Schema' => true, 'Session' => true,
+        'Storage' => true, 'Str' => true, 'URL' => true, 'Validator' => true, 'View' => true,
+    ];
+
     /**
      * @return list<AuditFinding>
      */
@@ -88,16 +99,11 @@ final readonly class PhpCodeRules
         $count = count($tokens);
         $isConfigFile = str_starts_with($relativePath, 'config/') || str_contains($relativePath, '/config/');
         $isMigrationOrSeeder = str_contains($relativePath, 'migrations/') || str_contains($relativePath, 'seeders/');
+        $classHasExtends = preg_match('/\bclass\s+[A-Za-z_]\w*\s+extends\b/', $source) === 1;
 
         self::scanJobRelations($relativePath, $source, $lines, $findings);
 
-        // Track brace-scoped loop nesting via a lightweight brace stack.
-        $braceDepth = 0;
-        /** @var list<int> $loopEndDepths */
-        $loopEndDepths = [];
-        $pendingLoopHeader = false;
-        $parenDepth = 0;
-        $headerParenBase = 0;
+        $loopTracker = new PhpLoopTracker;
 
         /** @var array<string, true> $reported */
         $reported = [];
@@ -109,52 +115,14 @@ final readonly class PhpCodeRules
                 continue;
             }
 
-            if ($tok->is([T_FOREACH, T_FOR, T_WHILE, T_DO])) {
-                if ($tok->is(T_DO)) {
-                    $pendingLoopHeader = true;
-                    $headerParenBase = -1;
-                } else {
-                    $pendingLoopHeader = true;
-                    $headerParenBase = $parenDepth;
-                }
+            $prevSig = self::prevSig($tokens, $i - 1);
 
+            if ($loopTracker->advance($tokens, $i, $prevSig)) {
                 continue;
             }
 
-            if ($tok->text === '(') {
-                $parenDepth++;
-
-                continue;
-            }
-
-            if ($tok->text === ')') {
-                $parenDepth = max(0, $parenDepth - 1);
-
-                continue;
-            }
-
-            if ($tok->text === '{' || $tok->is([T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES])) {
-                $braceDepth++;
-
-                if ($pendingLoopHeader && ($headerParenBase === -1 || $parenDepth === $headerParenBase)) {
-                    $loopEndDepths[] = $braceDepth;
-                    $pendingLoopHeader = false;
-                }
-
-                continue;
-            }
-
-            if ($tok->text === '}') {
-                if ($loopEndDepths !== [] && end($loopEndDepths) === $braceDepth) {
-                    array_pop($loopEndDepths);
-                }
-
-                $braceDepth = max(0, $braceDepth - 1);
-
-                continue;
-            }
-
-            $inLoop = $loopEndDepths !== [];
+            $inLoop = $loopTracker->inLoop();
+            $inChunkLoop = $loopTracker->inChunkLoop();
             $line = $tok->line;
 
             // 6. php-env-outside-config
@@ -192,6 +160,9 @@ final readonly class PhpCodeRules
                     // 5. php-collection-count: Model::all()->count()
                     if ($method === 'all') {
                         $lineText = $lines[$line - 1] ?? '';
+                        $firstArgIdx = self::nextSig($tokens, $openIdx + 1);
+                        $isEloquentAllArgs = $firstArgIdx !== null && ($tokens[$firstArgIdx]->text === ')' || $tokens[$firstArgIdx]->text === '[');
+                        $isSelfNonModel = ($className === 'self' || $className === 'static') && ! $classHasExtends;
 
                         if (preg_match('/::all\s*\(\s*\)\s*->\s*count\s*\(\s*\)/', $lineText) === 1) {
                             self::addUnique($findings, $reported, new AuditFinding(
@@ -203,7 +174,12 @@ final readonly class PhpCodeRules
                                 message: '::all()->count() hydrates every row into PHP memory just to count. Use ::count() in SQL instead.',
                                 snippet: trim($lineText),
                             ));
-                        } elseif (! $isMigrationOrSeeder && ! in_array($className, ['Arr', 'Config', 'Session', 'Request', 'Cookie', 'Cache', 'Route', 'Schema', 'Gate'], true)) {
+                        } elseif (
+                            ! $isMigrationOrSeeder
+                            && $isEloquentAllArgs
+                            && ! $isSelfNonModel
+                            && ! isset(self::NON_MODEL_ALL_CLASSES[$className])
+                        ) {
                             // 4. php-unbounded-get
                             self::addUnique($findings, $reported, new AuditFinding(
                                 file: $relativePath,
@@ -249,6 +225,7 @@ final readonly class PhpCodeRules
                         && ! $isMigrationOrSeeder
                         && isset(self::LOOP_DB_STATIC_METHODS[$method])
                         && ! in_array($className, ['Arr', 'Str', 'Collection', 'Cache', 'Http', 'Carbon', 'Route', 'View', 'Config', 'Session', 'File', 'Storage', 'Log', 'Event'], true)
+                        && ! ($inChunkLoop && self::isBatchedChunkWrite($method, $lines[$line - 1] ?? ''))
                     ) {
                         self::addUnique($findings, $reported, new AuditFinding(
                             file: $relativePath,
@@ -349,6 +326,19 @@ final readonly class PhpCodeRules
 
         $reported[$key] = true;
         $findings[] = $finding;
+    }
+
+    private static function isBatchedChunkWrite(string $method, string $lineText): bool
+    {
+        if ($method === 'insert') {
+            return true;
+        }
+
+        if ($method === 'table' && preg_match('/->\s*(?:insert|insertOrIgnore|upsert)\s*\(/i', $lineText) === 1) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
