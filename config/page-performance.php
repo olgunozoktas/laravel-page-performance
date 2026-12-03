@@ -66,6 +66,18 @@ return [
     'slow_query_ms' => (float) env('PAGE_PERFORMANCE_SLOW_QUERY_MS', 50.0),
 
     /*
+     * Maximum hydrated Eloquent models per request before flagging
+     * `model-hydration-heavy` (bulk data fetch / missing select/pagination).
+     */
+    'hydration_threshold' => (int) env('PAGE_PERFORMANCE_HYDRATION_THRESHOLD', 500),
+
+    /*
+     * Maximum redundant same-key cache reads in a single request before
+     * flagging `cache-duplicate-reads` (use `Cache::memo()`).
+     */
+    'cache_duplicate_threshold' => (int) env('PAGE_PERFORMANCE_CACHE_DUPLICATE_THRESHOLD', 3),
+
+    /*
      * Which editor a clickable `where` link should open.
      *
      * phpstorm · idea · vscode · cursor · sublime · textmate · zed · file
@@ -166,6 +178,8 @@ return [
      */
     'blade' => [
         'enabled' => env('PAGE_PERFORMANCE_BLADE_ENABLED', true),
+        'optimize_echoes' => env('PAGE_PERFORMANCE_BLADE_OPTIMIZE_ECHOES', true),
+        'fragment_cache' => env('PAGE_PERFORMANCE_BLADE_FRAGMENT_CACHE', true),
         'auto_vendor_anonymous' => false,
         'minify_whitespace' => false,
         'auto_safe_fold' => false,
@@ -222,6 +236,34 @@ return [
      *   ['href' => '/fonts/inter.woff2', 'as' => 'font', 'type' => 'font/woff2', 'crossorigin' => true],
      */
     'preload' => [],
+
+    /*
+     * Opt-in: automatically extract LCP hero `<img>` (`fetchpriority="high"`),
+     * critical stylesheets, and font preloads per route into HTTP `Link` Early
+     * Hints headers inside `AddPerformanceHints` (cached once per route).
+     */
+    'auto_early_hints' => false,
+
+    /*
+     * External JS/CSS bundle budgets checked by `BundleBudgetAnalyzer` during
+     * `perf:pages` (protects INP, TBT, and FCP/LCP).
+     */
+    'bundles' => [
+        'max_js_gzip_kb' => 150,
+        'max_js_raw_kb' => 400,
+        'max_css_gzip_kb' => 50,
+    ],
+
+    /*
+     * Opt-in sub-1 KB real-user Google Core Web Vitals collector (`@perfVitals`,
+     * `POST /_perf/vitals`, and `php artisan perf:vitals` p75 report).
+     */
+    'vitals' => [
+        'enabled' => (bool) env('PAGE_PERFORMANCE_VITALS_ENABLED', false),
+        'endpoint' => '/_perf/vitals',
+        'path' => storage_path('perf-vitals/vitals.jsonl'),
+        'max_entries' => 5_000,
+    ],
 
     /*
      * Optional path to the compiled Rust static auditor binary (`perf:audit`).

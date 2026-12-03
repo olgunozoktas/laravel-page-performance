@@ -52,6 +52,7 @@ final class MeasurePages extends Command
         {--timeout=15 : Seconds one page may take before it is called a loop; 0 switches the watchdog off}
         {--no-html-audit : Skip SEO, Core Web Vitals, and DOM HTML checks}
         {--queries : Display per-page database query bottleneck breakdown (normalized SQL, timings, flags, call sites; zero raw bindings)}
+        {--explain : Run read-only SQL EXPLAIN on the slowest SELECT queries per page (detects full table scans, filesorts, missing indexes)}
         {--slow-query-ms= : Threshold in ms above which a query is flagged SLOW (default page-performance.slow_query_ms)}
         {--snapshot-breakdown : Display top Livewire snapshot properties by byte size (property names only, never values)}
         {--save-baseline= : Save deterministic per-page counters to a JSON baseline file for CI regression checks}
@@ -99,6 +100,7 @@ final class MeasurePages extends Command
 
         $auditHtml = $this->option('no-html-audit') !== true
             && config()->boolean('page-performance.audit_html', true);
+        $explain = $this->option('explain') === true;
 
         $measurer = new PageMeasurer(
             warmup: config()->integer('page-performance.warmup', 1),
@@ -107,6 +109,7 @@ final class MeasurePages extends Command
             watchdog: new Watchdog((int) $this->option('timeout')),
             host: $host,
             auditHtml: $auditHtml,
+            explain: $explain,
         );
 
         $results = [];
@@ -160,6 +163,10 @@ final class MeasurePages extends Command
                 $payload['query_breakdown'] = QueryBottleneckAnalyzer::collectAcrossPages($results, $slowQueryMs);
             }
 
+            if ($explain) {
+                $payload['explain_plans'] = $this->collectExplainPlans($results);
+            }
+
             if ($this->option('snapshot-breakdown') === true) {
                 $payload['snapshot_breakdown'] = $this->collectSnapshotBreakdown($results);
             }
@@ -181,6 +188,10 @@ final class MeasurePages extends Command
 
         if ($showQueries) {
             $this->renderQueryBreakdown($results, $slowQueryMs, 'page');
+        }
+
+        if ($explain) {
+            $this->renderExplainPlans($results, 'page');
         }
 
         if ($this->option('snapshot-breakdown') === true) {

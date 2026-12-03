@@ -7,6 +7,8 @@ namespace Olgun\PagePerformance\Report;
 use Olgun\PagePerformance\PageDiagnosis;
 use Olgun\PagePerformance\PageReport;
 use Olgun\PagePerformance\PageResult;
+use Olgun\PagePerformance\Report\Extractors\BundleFindingExtractor;
+use Olgun\PagePerformance\Report\Extractors\EloquentAndCacheFindingExtractor;
 use Olgun\PagePerformance\Report\Extractors\HtmlFindingExtractor;
 use Olgun\PagePerformance\Report\Extractors\LivewireFindingExtractor;
 use Olgun\PagePerformance\Report\Extractors\MeasurementNoiseExtractor;
@@ -33,9 +35,11 @@ final readonly class FindingCollector
     {
         return new self([
             new QueryDefectExtractor,
+            new EloquentAndCacheFindingExtractor,
             new RuntimeFindingExtractor,
             new LivewireFindingExtractor,
             new PayloadFindingExtractor,
+            new BundleFindingExtractor,
             new HtmlFindingExtractor,
             new MeasurementNoiseExtractor,
         ]);

@@ -43,11 +43,28 @@ final class BladeCompiler
     public function enable(): void
     {
         $this->enabled = true;
+        $this->syncEchoOptimizer();
     }
 
     public function disable(): void
     {
         $this->enabled = false;
+        ParentEchoOptimizer::disable($this->blade);
+    }
+
+    /**
+     * Synchronize Laravel's native Blade echo format with the current optimizer
+     * and `optimize_echoes` state without overriding custom user echo formats.
+     */
+    public function syncEchoOptimizer(): void
+    {
+        if ($this->enabled && $this->config->shouldOptimizeEchoes()) {
+            ParentEchoOptimizer::enable($this->blade);
+
+            return;
+        }
+
+        ParentEchoOptimizer::disable($this->blade);
     }
 
     public function isEnabled(): bool
@@ -103,7 +120,7 @@ final class BladeCompiler
             $canHoist = $isTopLevel
                 && ! str_contains($result, 'declare(')
                 && preg_match('/<\?php\s+namespace\b/i', $result) !== 1;
-            $standardEcho = $this->blade->compileString('{{ $__x }}') === '<?php echo e($__x); ?>';
+            $standardEcho = ParentEchoOptimizer::isStandardEcho($this->blade);
             /** @var array<string, string> $hoistedFns */
             $hoistedFns = [];
 

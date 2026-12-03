@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Olgun\PagePerformance\Audit\BundleBudgetAnalyzer;
 use Olgun\PagePerformance\Audit\HtmlAuditor;
 use Olgun\PagePerformance\Blade\BladeProfiler;
 use Olgun\PagePerformance\Blade\BladeRuntime;
@@ -48,6 +49,8 @@ final class PageMeasurer
 
     private OutboundCalls $outbound;
 
+    private ?MeasurementObservers $observers = null;
+
     public function __construct(
         private int $warmup = 1,
         private int $iterations = 5,
@@ -56,6 +59,7 @@ final class PageMeasurer
         private ?RequestSandbox $sandbox = null,
         private ?string $host = null,
         private bool $auditHtml = true,
+        private bool $explain = false,
     ) {}
 
     public function measure(MeasurableRoute $route): PageResult
@@ -91,6 +95,10 @@ final class PageMeasurer
         $profile = new LivewireProfile;
         $profile->subscribe();
 
+        $observers = new MeasurementObservers(explain: $this->explain);
+        $this->observers = $observers;
+        $observers->subscribe();
+
         $bladeProfiler = new BladeProfiler;
         $bladeRuntime = app()->bound(BladeRuntime::class) ? app(BladeRuntime::class) : null;
 
@@ -111,10 +119,10 @@ final class PageMeasurer
             $runs = [];
 
             for ($i = 0; $i < max(1, $this->iterations); $i++) {
-                $runs[] = $this->once($request, $profile, $bladeProfiler, $bladeRuntime);
+                $runs[] = $this->once($request, $profile, $bladeProfiler, $bladeRuntime, $observers, $i);
             }
 
-            $runs = $this->finalizeRuns($runs);
+            $runs = $this->finalizeRuns($runs, $observers);
 
             return new PageResult($route, $cold, $runs, queryBudget: $queryBudget, budgetsApply: $budgetsApply);
         } catch (PageTimedOut $timedOut) {
@@ -126,6 +134,8 @@ final class PageMeasurer
         } finally {
             $this->capturingQueries = false;
             $profile->unsubscribe();
+            $observers->unsubscribe();
+            $this->observers = null;
 
             if ($bladeRuntime instanceof BladeRuntime) {
                 $bladeRuntime->attachProfiler(null);
@@ -154,12 +164,14 @@ final class PageMeasurer
                 return;
             }
 
+            $location = $this->callSite();
             $this->records[] = [
                 'sql' => $query->sql,
                 'bindings' => QueryDigest::bindingKey($query->bindings),
                 'ms' => (float) $query->time,
-                'location' => $this->callSite(),
+                'location' => $location,
             ];
+            $this->observers?->recordQuery($query, $location);
         });
     }
 
@@ -178,7 +190,7 @@ final class PageMeasurer
      * @param  list<RequestMeasurement>  $runs
      * @return list<RequestMeasurement>
      */
-    private function finalizeRuns(array $runs): array
+    private function finalizeRuns(array $runs, MeasurementObservers $observers): array
     {
         if ($runs === []) {
             return [];
@@ -190,11 +202,14 @@ final class PageMeasurer
 
         /** @var array<string, bool> $htmlChecks */
         $htmlChecks = $this->auditHtml ? config()->array('page-performance.html_checks', []) : [];
+        $explainPlans = $observers->explainAndClear($medianIdx);
 
         foreach ($runs as $idx => $run) {
             if ($idx === $medianIdx) {
                 $audit = $this->auditHtml ? HtmlAuditor::audit($run->html, $htmlChecks) : null;
-                $runs[$idx] = $run->finalizeRepresentative($audit, $run->compressedBytes());
+                $bundles = $this->auditHtml ? BundleBudgetAnalyzer::analyzeHtml($run->html) : [];
+                $bundleData = ($bundles['js_files'] ?? 0) > 0 || ($bundles['css_files'] ?? 0) > 0 ? $bundles : [];
+                $runs[$idx] = $run->finalizeRepresentative($audit, $run->compressedBytes(), $explainPlans, $bundleData);
             } else {
                 $runs[$idx] = $run->withoutHtmlBody();
             }
@@ -203,11 +218,13 @@ final class PageMeasurer
         return $runs;
     }
 
-    private function once(MeasurableRequest $request, LivewireProfile $profile, BladeProfiler $bladeProfiler, ?BladeRuntime $bladeRuntime): RequestMeasurement
+    private function once(MeasurableRequest $request, LivewireProfile $profile, BladeProfiler $bladeProfiler, ?BladeRuntime $bladeRuntime, MeasurementObservers $observers, int $runIndex): RequestMeasurement
     {
         $this->capturingQueries = true;
+        $observers->beginRun(true);
         [$response, $wallMs, $cpuMs, $followed] = $this->executeWithOneRedirect($request, $profile, $bladeProfiler, $bladeRuntime, measureCpu: true);
         $this->capturingQueries = false;
+        $observers->endRun($runIndex);
 
         $body = $response->getContent();
         $html = is_string($body) ? $body : '';
@@ -231,6 +248,8 @@ final class PageMeasurer
                 : [],
             cpuMs: $cpuMs,
             peakMemoryMb: memory_get_peak_usage(true) / 1_048_576,
+            eloquentProfile: $observers->eloquentSnapshot(),
+            cacheProfile: $observers->cacheSnapshot(),
         );
     }
 
@@ -280,6 +299,7 @@ final class PageMeasurer
         $profile->reset();
         $bladeRuntime?->flushState();
         $bladeProfiler->reset();
+        $this->observers?->beginRun($this->capturingQueries);
         $this->records = [];
         $this->outbound->reset();
         SessionGuardHelper::reset($this->defaultGuard);

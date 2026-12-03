@@ -25,6 +25,8 @@ final class BladeConfig
 
     private bool $persistentMemo = false;
 
+    private bool $optimizeEchoes = true;
+
     private bool $debug = false;
 
     private int $revision = 0;
@@ -138,6 +140,24 @@ final class BladeConfig
     }
 
     /**
+     * Route regular parent `.blade.php` `{{ ... }}` echoes through the fast
+     * scalar escaper via Laravel's native `Blade::setEchoFormat()` hook
+     * (never overrides a custom user echo format). Enabled by default.
+     */
+    public function optimizeEchoes(bool $enabled = true): self
+    {
+        $this->optimizeEchoes = $enabled;
+        $this->revision++;
+
+        return $this;
+    }
+
+    public function shouldOptimizeEchoes(): bool
+    {
+        return $this->optimizeEchoes;
+    }
+
+    /**
      * Return all raw configured path rules for mirroring to an external optimizer.
      *
      * @return array<string, array{compile: bool, memo: bool, fold: bool}>
@@ -231,6 +251,7 @@ final class BladeConfig
         $this->autoSafeFold = false;
         $this->promoteStaticMemoToFold = false;
         $this->persistentMemo = false;
+        $this->optimizeEchoes = true;
         $this->debug = false;
         $this->normalizedCache = [];
         $this->revision++;

@@ -90,6 +90,52 @@ final readonly class BladeEscaper
     }
 
     /**
+     * Match either Laravel's stock `e(` call or our fast escaper callable
+     * (`\Olgun\PagePerformance\Blade\EncodedHtmlEscaper::escape(` / `BladeEscaper::escape(`)
+     * starting at `$startIdx`.
+     *
+     * @param  list<PhpToken>  $tokens
+     * @return array{openIdx: int, endNameIdx: int, isFast: bool}|null
+     */
+    public static function matchStandardEscaperCall(array $tokens, int $startIdx): ?array
+    {
+        $tok = $tokens[$startIdx] ?? null;
+
+        if ($tok === null) {
+            return null;
+        }
+
+        if ($tok->is(T_STRING) && $tok->text === 'e') {
+            $openIdx = self::nextSig($tokens, $startIdx + 1);
+
+            return ($openIdx !== null && $tokens[$openIdx]->text === '(')
+                ? ['openIdx' => $openIdx, 'endNameIdx' => $startIdx, 'isFast' => false]
+                : null;
+        }
+
+        if ($tok->is(T_NAME_FULLY_QUALIFIED)) {
+            $colonIdx = self::nextSig($tokens, $startIdx + 1);
+            $methodIdx = $colonIdx !== null ? self::nextSig($tokens, $colonIdx + 1) : null;
+            $openIdx = $methodIdx !== null ? self::nextSig($tokens, $methodIdx + 1) : null;
+
+            if (
+                $colonIdx !== null
+                && $methodIdx !== null
+                && $openIdx !== null
+                && $tokens[$colonIdx]->is(T_DOUBLE_COLON)
+                && $tokens[$methodIdx]->is(T_STRING)
+                && $tokens[$methodIdx]->text === 'escape'
+                && $tokens[$openIdx]->text === '('
+                && ($tok->text.'::escape') === self::callablePhp()
+            ) {
+                return ['openIdx' => $openIdx, 'endNameIdx' => $methodIdx, 'isFast' => true];
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Rewrite `echo e(...)` tokens in a compiled Blade body to use the fast
      * escaper (and direct `echo $slot;` or `echo $slot->toHtml();` for unmodified
      * `{{ $slot }}` echoes).
@@ -114,15 +160,11 @@ final readonly class BladeEscaper
 
             if ($token->is(T_ECHO)) {
                 $fnIdx = self::nextSig($tokens, $i + 1);
-                $openIdx = $fnIdx !== null ? self::nextSig($tokens, $fnIdx + 1) : null;
+                $call = $fnIdx !== null ? self::matchStandardEscaperCall($tokens, $fnIdx) : null;
 
-                if (
-                    $fnIdx !== null
-                    && $openIdx !== null
-                    && $tokens[$fnIdx]->is(T_STRING)
-                    && $tokens[$fnIdx]->text === 'e'
-                    && $tokens[$openIdx]->text === '('
-                ) {
+                if ($fnIdx !== null && $call !== null) {
+                    $openIdx = $call['openIdx'];
+
                     if ($slotIsRawString || $canDirectSlotHtml) {
                         $argIdx = self::nextSig($tokens, $openIdx + 1);
                         $closeIdx = $argIdx !== null ? self::nextSig($tokens, $argIdx + 1) : null;
@@ -144,15 +186,17 @@ final readonly class BladeEscaper
                         }
                     }
 
-                    // Rewrite `echo e(` -> `echo <escaper>(` preserving whitespace between `echo` and `e`.
-                    for ($k = $i; $k < $fnIdx; $k++) {
-                        $out .= $tokens[$k]->text;
+                    if (! $call['isFast']) {
+                        // Rewrite `echo e(` -> `echo <escaper>(` preserving whitespace between `echo` and `e`.
+                        for ($k = $i; $k < $fnIdx; $k++) {
+                            $out .= $tokens[$k]->text;
+                        }
+
+                        $out .= $escaper;
+                        $i = $call['endNameIdx'];
+
+                        continue;
                     }
-
-                    $out .= $escaper;
-                    $i = $fnIdx;
-
-                    continue;
                 }
             }
 
@@ -187,22 +231,26 @@ final readonly class BladeEscaper
             return ($semi !== null && $tokens[$semi]->text === ';') ? $semi : null;
         }
 
-        // `echo e($slot);` (from `{{ $slot }}`)
-        if (! $standardEcho || ! $tokens[$first]->is(T_STRING) || $tokens[$first]->text !== 'e') {
+        // `echo e($slot);` or `echo <FastEscaper>::escape($slot);` (from `{{ $slot }}`)
+        if (! $standardEcho) {
             return null;
         }
 
-        $open = self::nextSig($tokens, $first + 1);
-        $arg = $open !== null ? self::nextSig($tokens, $open + 1) : null;
+        $call = self::matchStandardEscaperCall($tokens, $first);
+
+        if ($call === null) {
+            return null;
+        }
+
+        $open = $call['openIdx'];
+        $arg = self::nextSig($tokens, $open + 1);
         $close = $arg !== null ? self::nextSig($tokens, $arg + 1) : null;
         $semi = $close !== null ? self::nextSig($tokens, $close + 1) : null;
 
         if (
-            $open !== null
-            && $arg !== null
+            $arg !== null
             && $close !== null
             && $semi !== null
-            && $tokens[$open]->text === '('
             && $tokens[$arg]->is(T_VARIABLE)
             && $tokens[$arg]->text === '$slot'
             && $tokens[$close]->text === ')'

@@ -42,6 +42,7 @@ final class MeasureRequests extends Command
         {--only= : Substring filter on the request name}
         {--timeout=15 : Seconds one request may take before it is called a loop; 0 switches the watchdog off}
         {--queries : Display per-request database query bottleneck breakdown (normalized SQL, timings, flags, call sites; zero raw bindings)}
+        {--explain : Run read-only SQL EXPLAIN on the slowest SELECT queries per request (detects full table scans, filesorts, missing indexes)}
         {--slow-query-ms= : Threshold in ms above which a query is flagged SLOW (default page-performance.slow_query_ms)}
         {--open= : Open finding N in the configured editor (for terminals with no clickable links)}
         {--json : Machine-readable report}';
@@ -75,11 +76,14 @@ final class MeasureRequests extends Command
 
         $load = app(LoadState::class)->measured();
 
+        $explain = $this->option('explain') === true;
+
         $measurer = new PageMeasurer(
             warmup: config()->integer('page-performance.warmup', 1),
             iterations: max(1, (int) $this->option('repeat')),
             watchdog: new Watchdog((int) $this->option('timeout')),
             sandbox: $sandbox,
+            explain: $explain,
         );
 
         try {
@@ -116,6 +120,10 @@ final class MeasureRequests extends Command
                 $payload['query_breakdown'] = QueryBottleneckAnalyzer::collectAcrossPages($results, $slowQueryMs);
             }
 
+            if ($explain) {
+                $payload['explain_plans'] = $this->collectExplainPlans($results);
+            }
+
             $this->line(json_encode($payload, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
 
             return $report->everythingMeasured() ? self::SUCCESS : 2;
@@ -125,6 +133,10 @@ final class MeasureRequests extends Command
 
         if ($showQueries) {
             $this->renderQueryBreakdown($results, $slowQueryMs, 'request');
+        }
+
+        if ($explain) {
+            $this->renderExplainPlans($results, 'request');
         }
 
         return $report->everythingMeasured() ? self::SUCCESS : 2;

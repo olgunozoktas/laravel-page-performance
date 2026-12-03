@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.0
+
+- **Eloquent hydration, N+1 lazy-loading, Cache profiling, Read-only SQL `EXPLAIN`, `perf:doctor`, & 7 Plain-PHP Static Audit Rules (`EloquentProfiler`, `CacheProfiler`, `QueryExplainAnalyzer`, `PhpCodeRules`, `MeasurementObservers`, `DoctorCommand`):**
+  - Adds non-destructive Eloquent model hydration counting & lazy-loading violation tracking (`eloquent-lazy-loading`, `model-hydration-heavy`), zero-value-retention Cache profiling (`cache-duplicate-reads`, `cache-hit-rate-low`, `cache-repeated-misses`), and read-only SQLite/MySQL/PostgreSQL `EXPLAIN` plan inspection (`--explain` on `perf:pages` & `perf:requests`, flagging `FULL-TABLE-SCAN`, `USING-FILESORT`, `USING-TEMPORARY` with `suggestIndex()`).
+  - Adds `php artisan perf:doctor` (`--json`, `--strict`) to audit production readiness across OPcache, JIT, config/route/event/view caches, cache/session/queue drivers, Composer autoload optimization, and `APP_DEBUG`.
+  - Adds 7 `PhpToken::tokenize()` plain-PHP anti-pattern rules (`php-query-in-loop`, `php-cache-in-loop`, `php-http-in-loop`, `php-unbounded-get`, `php-collection-count`, `php-env-outside-config`, `php-job-missing-without-relations`), bringing `perf:audit` to **29 rules** with full PHP/Rust bridge parity.
+- **Extended Google Core Web Vitals (LCP/INP/CLS), JS/CSS Bundle Budgets, Auto LCP Early Hints, Weak ETag `304`, & Real-User Web Vitals RUM (`LcpAndClsExtendedCheck`, `BundleBudgetAnalyzer`, `AddPerformanceHints`, `AddWeakEtag`, `WebVitalsScript`, `WebVitalsStore`, `WebVitalsController`, `VitalsCommand`):**
+  - Adds 6 deterministic CWV HTML checks (`first-image-lazy`, `font-display-missing`, `iframe-missing-dimensions`, `css-import-blocking`, `render-blocking-stylesheet`, `third-party-missing-preconnect`) and local/Vite manifest JS/CSS raw+gzip bundle analysis with `realpath()` path-traversal containment (`js-bundle-heavy`, `css-bundle-heavy`, `sourcemap-exposed`).
+  - Adds opt-in `auto_early_hints` on `AddPerformanceHints` (extracts LCP `fetchpriority="high"` `<img>`, critical CSS, and fonts once per route with bounded 256-route cache and CRLF injection guard) and `AddWeakEtag` middleware (`xxh128` Weak ETag `W/"..."` + RFC 9110 `304 Not Modified`).
+  - Adds `@perfVitals` (`<1 KB` gzipped zero-dep `PerformanceObserver` beacon for LCP/INP/CLS/FCP/TTFB), capped 2 KB `POST /_perf/vitals` ingest, bounded JSONL store with official Google **p75** thresholds, and `php artisan perf:vitals` CLI.
+- **Parent `.blade.php` Fast Echoes & Safe `@perfCache` Fragment Caching (`ParentEchoOptimizer`, `FragmentCacheStore`, `BladeEscaper`, `BladeAttributeRenderer`):**
+  - Routes regular `{{ ... }}` echoes in EVERY parent `.blade.php` view (layouts, loops, includes, slots) through `EncodedHtmlEscaper::escape()` via Laravel's native `Blade::setEchoFormat()` hook (`blade.optimize_echoes`, default `true`), achieving **`2.45x` faster** flat zero-component Blade templates (`3.111 ms` → `1.270 ms` across 2,000 rows × 4 echoes, exact parity) while NEVER overriding custom user echo formats and keeping zero-Bag `$attributes` / zero-`BladeSlot` optimizations active.
+  - Adds `@perfCache($key, $ttl = 60, $store = null)` ... `@endPerfCache` with locale-scoped keys, bounded L1 per-request memo + Laravel Cache store, nested block & clean exception abort support, Octane flush integration, and mandatory safety checks refusing to cache CSRF tokens, Livewire snapshots (`wire:snapshot`, `wire:id`), or CSP nonces (`nonce="`).
+  - Adds 5 new built-in benchmarks (`EloquentCacheExplainCase`, `PhpCodeRulesCase`, `LcpClsBundleEtagCase`, `ParentBladeEchoCase`, `FragmentCacheCase`, 20 total).
+
 ## 0.10.1
 
 - **Fast `EncodedHtmlEscaper` in `FoldPlaceholderEngine` (`FoldPlaceholderEngine`, `BladeFolder`, `BladeCompiler`, `PagePerformanceServiceProvider`, `#53`):**

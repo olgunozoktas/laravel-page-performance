@@ -59,6 +59,29 @@ final readonly class RustAuditorBridge
         $rustResult = $this->runRustScan($root, $category, $explicitFiles);
 
         if ($rustResult !== null) {
+            $files = $explicitFiles ?? AuditFileCollector::collect($root);
+            $base = rtrim($root, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
+            $merged = $rustResult['findings'];
+
+            foreach ($files as $path) {
+                if (! is_file($path) || str_ends_with($path, '.blade.php')) {
+                    continue;
+                }
+
+                $relative = str_starts_with($path, $base) ? substr($path, strlen($base)) : $path;
+
+                foreach (PhpCodeRules::scan($relative, (string) file_get_contents($path)) as $finding) {
+                    if ($category !== null && $category !== '' && $finding->category !== $category) {
+                        continue;
+                    }
+
+                    $merged[] = $finding;
+                }
+            }
+
+            usort($merged, static fn (AuditFinding $a, AuditFinding $b): int => [$a->file, $a->line, $a->rule] <=> [$b->file, $b->line, $b->rule]);
+            $rustResult['findings'] = $merged;
+
             return $rustResult;
         }
 

@@ -164,11 +164,11 @@ it('saves, loads, and diffs Memento benchmark baselines and detects regressions 
     }
 });
 
-it('registers all 15 built-in benchmarks, merges custom config benchmarks, and runs perf:benchmark CLI', function (): void {
+it('registers all 20 built-in benchmarks, merges custom config benchmarks, and runs perf:benchmark CLI', function (): void {
     config()->set('page-performance.benchmarks', [DummyCustomBenchmarkCase::class]);
 
     $registry = BenchmarkRegistry::defaults();
-    expect($registry->all())->toHaveCount(16)
+    expect($registry->all())->toHaveCount(21)
         ->and($registry->suites())->toBe(['blade', 'html', 'query', 'report', 'audit', 'custom'])
         ->and($registry->filter('custom'))->toHaveCount(1)
         ->and($registry->filter('blade', 'multikey'))->toHaveCount(1);

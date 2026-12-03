@@ -189,12 +189,10 @@ final readonly class BladeAttributeRenderer
     private static function matchEchoAttributes(array $tokens, int $echoIdx): ?array
     {
         $fnIdx = self::nextSig($tokens, $echoIdx + 1);
-        $openIdx = $fnIdx !== null ? self::nextSig($tokens, $fnIdx + 1) : null;
-        $varIdx = $openIdx !== null ? self::nextSig($tokens, $openIdx + 1) : null;
+        $call = $fnIdx !== null ? BladeEscaper::matchStandardEscaperCall($tokens, $fnIdx) : null;
+        $varIdx = $call !== null ? self::nextSig($tokens, $call['openIdx'] + 1) : null;
 
-        if ($fnIdx === null || $openIdx === null || $varIdx === null
-            || ! $tokens[$fnIdx]->is(T_STRING) || $tokens[$fnIdx]->text !== 'e'
-            || $tokens[$openIdx]->text !== '('
+        if ($varIdx === null
             || ! $tokens[$varIdx]->is(T_VARIABLE) || $tokens[$varIdx]->text !== '$attributes') {
             return null;
         }
