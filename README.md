@@ -67,7 +67,7 @@ Livewire is **optional**. Without it you get every page-level metric, the Blade 
 
 ### Which package includes what?
 
-Both packages ship the **exact same production Blade optimizer and instant-page HTML runtime** (`v0.10.0` / `v0.4.0`). Splitting lets you keep dev/CI profiling tools out of production `vendor/`:
+Both packages ship the **exact same production Blade optimizer and instant-page HTML runtime** (`v0.10.1` / `v0.4.1`). Splitting lets you keep dev/CI profiling tools out of production `vendor/`:
 
 | Capability | `laravel-page-performance` | `laravel-blade-optimizer` |
 |---|:---:|:---:|

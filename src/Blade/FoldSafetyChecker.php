@@ -68,15 +68,29 @@ final readonly class FoldSafetyChecker
         return $reasons;
     }
 
-    public static function isSafeToFold(string $source): bool
+    /** Directives owned by this optimizer that are safe/meta during folding. */
+    private const array SAFE_OWN_DIRECTIVES = [
+        'perf' => true,
+        'blaze' => true,
+        'unblaze' => true,
+        'endunblaze' => true,
+        'perfSpeculationRules' => true,
+        'bladeSpeculationRules' => true,
+    ];
+
+    /**
+     * @param  list<string>  $customDirectives
+     */
+    public static function isSafeToFold(string $source, array $customDirectives = []): bool
     {
-        return self::unsafeFoldReasons($source) === [];
+        return self::unsafeFoldReasons($source, $customDirectives) === [];
     }
 
     /**
+     * @param  list<string>  $customDirectives  optional third-party `Blade::directive()` names registered on the compiler
      * @return list<string>
      */
-    public static function unsafeFoldReasons(string $source): array
+    public static function unsafeFoldReasons(string $source, array $customDirectives = []): array
     {
         $stripped = self::stripComments($source);
 
@@ -89,6 +103,19 @@ final readonly class FoldSafetyChecker
         foreach (self::UNSAFE_FOLD_PATTERNS as $pattern => $reason) {
             if (preg_match($pattern, $withoutUnblaze) === 1) {
                 $reasons[] = $reason;
+            }
+        }
+
+        if ($customDirectives !== [] && str_contains($withoutUnblaze, '@')) {
+            foreach ($customDirectives as $directive) {
+                if ($directive === '' || isset(self::SAFE_OWN_DIRECTIVES[$directive])) {
+                    continue;
+                }
+
+                if (str_contains($withoutUnblaze, '@'.$directive)
+                    && preg_match('/@'.preg_quote($directive, '/').'\b/', $withoutUnblaze) === 1) {
+                    $reasons[] = sprintf('custom Blade directive @%s may emit per-request runtime state (wrap in @unblaze to fold surrounding HTML)', $directive);
+                }
             }
         }
 

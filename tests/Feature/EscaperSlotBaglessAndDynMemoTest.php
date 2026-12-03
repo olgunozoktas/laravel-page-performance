@@ -214,3 +214,75 @@ BLADE);
         ->and($profiler->memoHitCount())->toBe(4)
         ->and($trace['total_components'])->toBe(12);
 });
+
+it('emits BladeEscaper::callablePhp() in FoldPlaceholderEngine for dynamic folded props and bound attributes with exact Blade parity', function (): void {
+    File::put($this->compDir.'/fcard.blade.php', <<<'BLADE'
+@props(['id', 'title' => 'Untitled', 'count' => 0])
+<article {{ $attributes->merge(['class' => 'fcard']) }} data-id="{{ $id }}"><h3>{{ $title }}</h3><span>{{ $count }}</span></article>
+BLADE);
+
+    PagePerformance::optimize()->clear()->autoSafeFold(true)->in($this->compDir, compile: true, fold: true);
+    app(BladeCompiler::class)->resetCaches();
+
+    $tpl = '<x-v9::fcard :id="$id" :title="$title" :count="$count" :data-tag="$tag" :disabled="$disabled" :wire:loading="$loading" />';
+    $compiled = Blade::compileString($tpl);
+    $expectedEscaper = BladeEscaper::callablePhp();
+
+    expect($compiled)->toContain('echo '.$expectedEscaper.'($id);')
+        ->and($compiled)->toContain('echo '.$expectedEscaper.'((($title) ?? (\'Untitled\')));')
+        ->and($compiled)->toContain('echo '.$expectedEscaper.'((($count) ?? (0)));')
+        ->and($compiled)->toContain('echo '.$expectedEscaper.'($__perfAttr === true ?')
+        ->and($compiled)->not->toContain('echo e(');
+
+    $deferred = new class implements DeferringDisplayableValue
+    {
+        public function resolveDisplayableValue(): Htmlable
+        {
+            return new HtmlString('<em>deferred</em>');
+        }
+    };
+
+    $datasets = [
+        ['id' => 1, 'title' => '<script>"a"&\'b\'</script>', 'count' => 42, 'tag' => 'x"y<z', 'disabled' => true, 'loading' => true],
+        ['id' => 2, 'title' => new HtmlString('<b>safe</b>'), 'count' => 3.14, 'tag' => null, 'disabled' => false, 'loading' => false],
+        ['id' => 3, 'title' => $deferred, 'count' => null, 'tag' => 'ok', 'disabled' => null, 'loading' => true],
+    ];
+
+    foreach ($datasets as $vars) {
+        PagePerformance::disable();
+        Artisan::call('view:clear');
+        Component::flushCache();
+        $stock = trim(Blade::render($tpl, $vars, deleteCachedView: true));
+
+        PagePerformance::enable();
+        Artisan::call('view:clear');
+        Component::flushCache();
+        $opt = trim(Blade::render($tpl, $vars, deleteCachedView: true));
+
+        expect($opt)->toBe($stock);
+    }
+
+    if (class_exists(EncodedHtmlString::class)) {
+        EncodedHtmlString::encodeUsing(static fn ($val, bool $doubleEncode): string => '[ENC:'.$val.']');
+        $customOut = trim(Blade::render($tpl, ['id' => 9, 'title' => 'hi', 'count' => 7, 'tag' => 't', 'disabled' => false, 'loading' => false], deleteCachedView: true));
+        EncodedHtmlString::flushState();
+
+        expect($customOut)->toContain('data-id="[ENC:9]"')
+            ->and($customOut)->toContain('<h3>[ENC:hi]</h3>')
+            ->and($customOut)->toContain('<span>[ENC:7]</span>')
+            ->and($customOut)->toContain('data-tag="[ENC:t]"');
+    }
+
+    // Custom Blade echo format ($standardEcho = false) must fall back to Laravel's configured echo format.
+    $bladeCompiler = app('blade.compiler');
+    $bladeCompiler->setEchoFormat('strtoupper(e(%s))');
+
+    try {
+        app(BladeCompiler::class)->resetCaches();
+        $customCompiled = Blade::compileString($tpl);
+        expect($customCompiled)->toContain('strtoupper(e($id))')
+            ->and($customCompiled)->not->toContain($expectedEscaper);
+    } finally {
+        $bladeCompiler->setEchoFormat('e(%s)');
+    }
+});

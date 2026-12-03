@@ -5,7 +5,7 @@ Done: 2026-12-02 (UTC) — extracted `$__env->getShared()` in `BladeWrapper`'s `
 Created: 2026-12-02 (UTC)
 Priority: **P2**
 Tags: idea, go, back-end
-Approved: 2026-12-02 (UTC) — "do all remaining optimizations too"
+Approved: 2026-12-02 (UTC)
 Group: Blade optimizer
 Need: measured 2026-12-02 20:40+03:00 via `perf:blade-parity /iso-multi-blog --json` during `BladeParityIsolationTest` development — an anonymous Blade layout component (`<x-iso::shell>`) reading a `View::share('sharedSection', 'blog')` variable returned `equal: false` (offset 236, line 5: stock Blade rendered `data-section="blog"`, while compiled `BladeWrapper` rendered `data-section="none"`).
 Status legend: `- [ ]` = to do, `- [x]` = implemented

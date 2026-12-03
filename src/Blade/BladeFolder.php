@@ -67,9 +67,11 @@ final class BladeFolder
         array $safe = [],
         array $unsafe = [],
         bool $hasAwareDescendants = false,
+        bool $standardEcho = true,
     ): ?string {
-        $sourceKey = hash('xxh128', $source);
-        $reasons = $this->unsafeReasonsCache[$sourceKey] ??= FoldSafetyChecker::unsafeFoldReasons($source);
+        $customDirectives = array_keys($this->blade->getCustomDirectives());
+        $sourceKey = hash('xxh128', $source."\0".implode(',', $customDirectives));
+        $reasons = $this->unsafeReasonsCache[$sourceKey] ??= FoldSafetyChecker::unsafeFoldReasons($source, $customDirectives);
 
         if ($reasons !== []) {
             if ($this->strict) {
@@ -103,7 +105,7 @@ final class BladeFolder
         }
 
         $restored = $this->restoreUnblazeBlocks($rendered, $unblazeBlocks);
-        $restored = $engine->restore($restored, $tag, $hasAwareDescendants);
+        $restored = $engine->restore($restored, $tag, $hasAwareDescendants, $standardEcho, $parsed->props);
         $restored = $this->restoreVerbatimBlocks($restored, $verbatimBlocks);
 
         $this->manifest?->recordFolded($tag->name, $path);

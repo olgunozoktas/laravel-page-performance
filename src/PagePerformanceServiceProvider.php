@@ -283,7 +283,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
         View::composer('*', function (IlluminateView $view): void {
             $path = $view->getPath();
 
-            if (! str_ends_with($path, '.blade.php')) {
+            if (! str_ends_with($path, '.blade.php') || ! is_file($path)) {
                 return;
             }
 
