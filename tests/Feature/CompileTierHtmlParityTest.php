@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Route;
 use Olgun\PagePerformance\Blade\BladeAttributeBag;
 use Olgun\PagePerformance\Blade\BladeRuntime;
+use Olgun\PagePerformance\Console\CheckBladeParity;
 use Olgun\PagePerformance\PagePerformance;
 
 beforeEach(function (): void {
@@ -288,4 +289,60 @@ BLADE);
         ->and($diffJson['results'][1]['first_diff_offset'])->toBe(5)
         ->and($diffJson['results'][1]['blade_excerpt'])->toContain('BLADE-ONLY')
         ->and($diffJson['results'][1]['optimized_excerpt'])->toContain('OPT-ONLY');
+});
+
+it('removes plain HTML comments with --ignore-comments and keeps Livewire morph markers', function (): void {
+    $html = "<div><!-- section --><!--[if BLOCK]><![endif]--><p>A</p><!--[endif]--><!--\n multi\n--></div>";
+
+    expect(CheckBladeParity::normalizeHtml($html, ignoreComments: true))
+        ->toBe('<div><!--[if BLOCK]><![endif]--><p>A</p><!--[endif]--></div>')
+        ->and(CheckBladeParity::normalizeHtml($html))->toBe($html);
+
+    Route::get('/parity-comments', fn (): string => PagePerformance::isEnabled()
+        ? '<div><!--[if BLOCK]><![endif]--><p>A</p><!--[if ENDBLOCK]><![endif]--></div>'
+        : '<div><!-- card --><!--[if BLOCK]><![endif]--><p>A</p><!--[if ENDBLOCK]><![endif]--></div>');
+
+    Route::get('/parity-marker-lost', fn (): string => PagePerformance::isEnabled()
+        ? '<div><p>A</p></div>'
+        : '<div><!--[if BLOCK]><![endif]--><p>A</p></div>');
+
+    expect(Artisan::call('perf:blade-parity', ['urls' => ['/parity-comments'], '--json' => true]))->toBe(1);
+
+    expect(Artisan::call('perf:blade-parity', ['urls' => ['/parity-comments'], '--ignore-comments' => true, '--json' => true]))->toBe(0);
+    $json = json_decode(Artisan::output(), true, 16, JSON_THROW_ON_ERROR);
+
+    expect($json['ignore_comments'])->toBeTrue()
+        ->and(Artisan::call('perf:blade-parity', ['urls' => ['/parity-marker-lost'], '--ignore-comments' => true, '--json' => true]))->toBe(1);
+});
+
+it('applies parity_ignore_patterns to random IDs, skips invalid entries, and still reports a real diff', function (): void {
+    config()->set('page-performance.parity_ignore_patterns', [
+        '/\bid="widget-[A-Za-z0-9]+"/' => 'id="widget-__RANDOM__"',
+        '/(unclosed' => 'x',
+        '/ok/' => ['not-a-string'],
+    ]);
+
+    Route::get('/parity-random-id', fn (): string => '<div id="widget-'.\Illuminate\Support\Str::random(6).'">Same</div>');
+
+    Route::get('/parity-random-id-diff', fn (): string => '<div id="widget-'.\Illuminate\Support\Str::random(6).'">'
+        .(PagePerformance::isEnabled() ? 'Optimized' : 'Blade').'</div>');
+
+    expect(Artisan::call('perf:blade-parity', ['urls' => ['/parity-random-id'], '--json' => true]))->toBe(0);
+    $json = json_decode(Artisan::output(), true, 16, JSON_THROW_ON_ERROR);
+
+    expect($json['ignore_patterns'])->toBe(1)
+        ->and($json['invalid_ignore_patterns'])->toBe(['/(unclosed', '/ok/']);
+
+    expect(Artisan::call('perf:blade-parity', ['urls' => ['/parity-random-id-diff'], '--json' => true]))->toBe(1);
+    $diff = json_decode(Artisan::output(), true, 16, JSON_THROW_ON_ERROR);
+
+    expect($diff['results'][0]['blade_excerpt'])->toContain('widget-__RANDOM__">Blade')
+        ->and($diff['results'][0]['optimized_excerpt'])->toContain('widget-__RANDOM__">Optimized');
+
+    config()->set('page-performance.parity_ignore_patterns', []);
+
+    expect(Artisan::call('perf:blade-parity', ['urls' => ['/parity-random-id'], '--json' => true]))->toBe(1);
+
+    expect(Artisan::call('perf:blade-parity', ['urls' => ['/parity-random-id']]))->toBe(1)
+        ->and(Artisan::output())->toContain('DIFF');
 });
