@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.0
+
+- **Safer automatic Early Hints and public cache headers (`AddPerformanceHints`):**
+  - The automatic Early Hints cache key is now the host and the path, so two tenants on one path never share their hints.
+  - The safe public `Cache-Control` header is not set when the request is personal (an `Authorization` or `PHP_AUTH_USER` header, or a session key that starts with `login_`), or when the application set its own `private`, `no-store` or `no-cache` policy. The Symfony defaults (`no-cache, private` and `private, must-revalidate`) do not count as an application policy. A bare `no-cache` set by the application cannot be told apart from the default, and this limit is documented.
+- **No listener leak in the cache and Eloquent profilers (`CacheProfiler`, `EloquentProfiler`, `MeasurementObservers`):** each profiler registers its event listeners once for each dispatcher and sends the events to the newest subscriber. A new `CacheProfiler::unsubscribe()` removes the subscriber, and an older profiler cannot remove a newer one.
+- **Bundle budget size cache (`AssetSizeCache`, `BundleBudgetAnalyzer`):** the raw and gzip sizes of a built asset are kept for each real path, size and modification time (at most 512 entries), so a repeated audit does not read and compress the same file again.
+- **One store lookup for a memo hit (`BladeMemoEmitter`):** static and single-scalar memo calls read the memo store once when no profiler observes the render. Measured with `php -d opcache.enable_cli=1 bin/benchmark --suite=blade` on PHP 8.4.28: `blade.memo-static` 1.20x to 1.23x faster, `blade.memo-dynamic-scalar` 1.04x to 1.10x faster, with exact HTML parity.
+- **Escaper class check once (`BladeEscaper`):** `escape()` checks for `EncodedHtmlString` one time, not for each echo.
+- **Shared runtime sync tool (`bin/sync-blade-optimizer`, not shipped in the package):** shows (default), checks (`--check`, exit 1 on drift) or applies (`--apply`) the shared Blade runtime files to `laravel-blade-optimizer`.
+- **Development tooling:** Pest `^4.0|^5.3` and `pestphp/pest-plugin-laravel` `^4.0|^5.0` (Pest 5 needs PHP 8.4; Pest 4 stays for PHP 8.3), `orchestra/testbench` 11.3.1.
+- **Backlog:** six new ideas ([#71](https://github.com/olgunozoktas/laravel-page-performance/issues/71) to [#76](https://github.com/olgunozoktas/laravel-page-performance/issues/76)).
+
 ## 0.11.1
 
 - **Compiled PHP-starting Blade component `ltrim()` parity (`BladeWrapper`):** applies `stripLeadingNoopPhpAndWhitespace()` and exception-safe `ltrim(ob_get_clean())` ONLY when a compiled component body starts with `<?` (e.g. `@php ... @if(...)    {{ $html }} @endif`), matching Laravel's `PhpEngine::evaluatePath()` byte-for-byte while keeping all static-starting components on the zero-buffer fast-path.
