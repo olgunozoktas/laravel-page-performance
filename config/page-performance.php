@@ -86,6 +86,18 @@ return [
     'cache_duplicate_threshold' => (int) env('PAGE_PERFORMANCE_CACHE_DUPLICATE_THRESHOLD', 3),
 
     /*
+     * `livewire-lazy-candidate` (a characteristic, never a defect): a nested Livewire
+     * child whose parent spent at least `min_ms` rendering it, and at least 25% of
+     * the parent's render. Lazy loading moves that render out of the first response,
+     * so it helps only when the first paint does not need the child: list each child
+     * that the first paint needs in `ignore` (component names, e.g. 'dashboard.chart').
+     */
+    'livewire_lazy' => [
+        'min_ms' => (float) env('PAGE_PERFORMANCE_LIVEWIRE_LAZY_MIN_MS', 20.0),
+        'ignore' => [],
+    ],
+
+    /*
      * Which editor a clickable `where` link should open.
      *
      * phpstorm · idea · vscode · cursor · sublime · textmate · zed · file

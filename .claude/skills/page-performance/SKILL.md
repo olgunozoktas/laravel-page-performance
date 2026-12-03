@@ -35,7 +35,7 @@ Read [references/defects-and-gates.md](references/defects-and-gates.md) for the 
 ## 2. Separate Defects from Characteristics
 
 - **Defects must reach zero:** `repeated-query`, `n-plus-one`, `vendor-bound`, `payload-heavy`, `snapshot-heavy`, `child-heavy`, `query-heavy`, `unbudgeted`, plus SEO and CWV HTML defects.
-- **Characteristics explain cost; do not force them to zero:** `db-bound`, `livewire-bound`, `noisy-measurement`, `uncacheable` (with per-session state), `missing-canonical`, `large-dom`, `alpine-data-heavy`, `inline-svg-bloat`, `inline-script-heavy`.
+- **Characteristics explain cost; do not force them to zero:** `db-bound`, `livewire-bound`, `livewire-lazy-candidate`, `noisy-measurement`, `uncacheable` (with per-session state), `missing-canonical`, `large-dom`, `alpine-data-heavy`, `inline-svg-bloat`, `inline-script-heavy`.
 - Measure the target before and after every optimization. Judge page weight by compressed `wire` bytes, not uncompressed `html` bytes.
 
 ## 3. Avoid two dangerous "fixes"

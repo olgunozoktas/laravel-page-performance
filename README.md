@@ -454,6 +454,7 @@ Every label has a stated rule, so it can be argued with.
 | `db-bound` | database time ≥ 50% of the request **and** ≥ 10 ms |
 | `livewire-bound` | Livewire ≥ 40% of the request **and** ≥ 10 ms |
 | `child-heavy` | one child ≥ 25% of its parent's render |
+| `livewire-lazy-candidate` | a characteristic, never a defect: a nested child that took ≥ 25% of its parent's render **and** ≥ `livewire_lazy.min_ms` (default 20 ms). It names the child, its time and share, and the `lazy` hint. Lazy loading helps only when the first paint does not need the child; list such children in `page-performance.livewire_lazy.ignore` |
 | `payload-heavy` | response ≥ 100 KB **compressed** |
 | `snapshot-heavy` | snapshot ≥ 4 KB, or ≥ 3% of the page |
 | `vendor-bound` | outbound HTTP was made **inside the render** |
