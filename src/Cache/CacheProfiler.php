@@ -8,6 +8,7 @@ use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Support\Facades\Event;
+use WeakMap;
 
 /**
  * Per-request Laravel cache telemetry observer.
@@ -20,6 +21,12 @@ use Illuminate\Support\Facades\Event;
  */
 final class CacheProfiler
 {
+    /** The profiler that receives events now; null between sweeps. */
+    private static ?self $current = null;
+
+    /** @var WeakMap<object, true>|null event dispatchers that already hold the listeners */
+    private static ?WeakMap $registeredOn = null;
+
     private bool $subscribed = false;
 
     private bool $active = false;
@@ -43,29 +50,65 @@ final class CacheProfiler
         }
 
         $this->subscribed = true;
+        self::$current = $this;
+        self::registerListenersOnce();
+    }
 
-        Event::listen(CacheHit::class, function (CacheHit $event): void {
-            if (! $this->active) {
-                return;
+    /**
+     * Detach this profiler. The listeners stay on the dispatcher but call nothing until the next subscribe().
+     */
+    public function unsubscribe(): void
+    {
+        $this->active = false;
+        $this->subscribed = false;
+
+        if (self::$current === $this) {
+            self::$current = null;
+        }
+    }
+
+    /**
+     * Register the three cache listeners once per event dispatcher. They forward to the profiler that is
+     * subscribed now, so a sweep of N targets keeps 3 listeners, not 3 x N closures that each hold a profiler.
+     */
+    private static function registerListenersOnce(): void
+    {
+        $dispatcher = Event::getFacadeRoot();
+
+        if (! is_object($dispatcher)) {
+            return;
+        }
+
+        self::$registeredOn ??= new WeakMap;
+
+        if (isset(self::$registeredOn[$dispatcher])) {
+            return;
+        }
+
+        self::$registeredOn[$dispatcher] = true;
+
+        Event::listen(CacheHit::class, static function (CacheHit $event): void {
+            $profiler = self::$current;
+
+            if ($profiler !== null && $profiler->active) {
+                $profiler->recordHit($event->key);
             }
-
-            $this->recordHit($event->key);
         });
 
-        Event::listen(CacheMissed::class, function (CacheMissed $event): void {
-            if (! $this->active) {
-                return;
-            }
+        Event::listen(CacheMissed::class, static function (CacheMissed $event): void {
+            $profiler = self::$current;
 
-            $this->recordMiss($event->key);
+            if ($profiler !== null && $profiler->active) {
+                $profiler->recordMiss($event->key);
+            }
         });
 
-        Event::listen(KeyWritten::class, function (KeyWritten $event): void {
-            if (! $this->active) {
-                return;
-            }
+        Event::listen(KeyWritten::class, static function (KeyWritten $event): void {
+            $profiler = self::$current;
 
-            $this->recordWrite($event->key);
+            if ($profiler !== null && $profiler->active) {
+                $profiler->recordWrite($event->key);
+            }
         });
     }
 

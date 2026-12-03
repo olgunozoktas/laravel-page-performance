@@ -30,7 +30,11 @@ final readonly class BladeEscaper
 
     public static function escape(mixed $value, bool $doubleEncode = true): string
     {
-        if (class_exists(EncodedHtmlString::class)) {
+        // Decided once per process: on Laravel 12 each class_exists() call ran the autoloader for a missing class.
+        static $encoded = null;
+        $encoded ??= class_exists(EncodedHtmlString::class);
+
+        if ($encoded) {
             return EncodedHtmlEscaper::escape($value, $doubleEncode);
         }
 

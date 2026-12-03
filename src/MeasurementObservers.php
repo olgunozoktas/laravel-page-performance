@@ -51,7 +51,7 @@ final class MeasurementObservers
     public function unsubscribe(): void
     {
         $this->eloquent->unsubscribe();
-        $this->cache->stopCapture();
+        $this->cache->unsubscribe();
         $this->rawExplainQueries = [];
         $this->rawQueriesByRun = [];
     }

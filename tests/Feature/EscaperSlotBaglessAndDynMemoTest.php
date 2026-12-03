@@ -180,7 +180,8 @@ BLADE);
 
     $compiled = Blade::compileString('<x-v9::chip :val="$next()" size="lg" />');
     expect($compiled)->toContain('$__perfMv = $next();')
-        ->and($compiled)->toContain('isset($__perfRt->memoStore->entries[$__perfMemoKey])')
+        ->and($compiled)->toContain('($__perfRt->memoStore->entries[$__perfMemoKey] ?? null)')
+        ->and($compiled)->not->toContain('isset($__perfRt->memoStore->entries[$__perfMemoKey])')
         ->and(substr_count($compiled, '$next()'))->toBe(1);
 
     // Type-safety: 1, '1', true, false, null, '', >128-byte string, and array must NEVER collide.

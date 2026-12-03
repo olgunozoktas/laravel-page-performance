@@ -68,15 +68,14 @@ final readonly class BundleBudgetAnalyzer
                 continue;
             }
 
-            $contents = @file_get_contents($resolved);
+            $measured = AssetSizeCache::measure($resolved);
 
-            if (! is_string($contents)) {
+            if ($measured === null) {
                 continue;
             }
 
-            $raw = strlen($contents);
-            $encoded = gzencode($contents, 6);
-            $gz = $encoded === false ? $raw : strlen($encoded);
+            $raw = $measured['raw'];
+            $gz = $measured['gzip'];
 
             $assets[] = [
                 'path' => $item['path'],
@@ -95,7 +94,7 @@ final readonly class BundleBudgetAnalyzer
                 $cssGz += $gz;
             }
 
-            if (is_file($resolved.'.map')) {
+            if ($measured['sourcemap']) {
                 $sourcemaps[] = $item['path'].'.map';
             }
         }
