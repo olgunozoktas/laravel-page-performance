@@ -32,8 +32,8 @@
         "laravel/pint": "^1.18",
         "livewire/livewire": "^4.0",
         "orchestra/testbench": "^10.0|^11.0",
-        "pestphp/pest": "^4.0",
-        "pestphp/pest-plugin-laravel": "^4.0"
+        "pestphp/pest": "^4.0|^5.3",
+        "pestphp/pest-plugin-laravel": "^4.0|^5.0"
     },
     "suggest": {
         "livewire/livewire": "Adds per-component render timing and snapshot payload bytes to every page row.",
