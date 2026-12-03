@@ -8,6 +8,7 @@ use Olgun\PagePerformance\Audit\Html\CoreWebVitalsHtmlCheck;
 use Olgun\PagePerformance\Audit\Html\DomAndAssetHtmlCheck;
 use Olgun\PagePerformance\Audit\Html\HtmlAuditContext;
 use Olgun\PagePerformance\Audit\Html\HtmlCheck;
+use Olgun\PagePerformance\Audit\Html\LcpAndClsExtendedCheck;
 use Olgun\PagePerformance\Audit\Html\SeoHtmlCheck;
 
 /**
@@ -72,6 +73,7 @@ final readonly class HtmlAuditor
         return $cached ??= [
             new SeoHtmlCheck,
             new CoreWebVitalsHtmlCheck,
+            new LcpAndClsExtendedCheck,
             new DomAndAssetHtmlCheck,
         ];
     }

@@ -7,6 +7,7 @@ namespace Olgun\PagePerformance;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\ServiceProvider;
@@ -32,10 +33,14 @@ use Olgun\PagePerformance\Console\RunBenchmarks;
 use Olgun\PagePerformance\Console\TraceClearCommand;
 use Olgun\PagePerformance\Console\TraceListCommand;
 use Olgun\PagePerformance\Console\TraceShowCommand;
+use Olgun\PagePerformance\Console\VitalsCommand;
 use Olgun\PagePerformance\Console\WarmBladeCache;
 use Olgun\PagePerformance\Trace\TraceMiddleware;
 use Olgun\PagePerformance\Trace\TraceRecorder;
 use Olgun\PagePerformance\Trace\TraceStore;
+use Olgun\PagePerformance\Vitals\WebVitalsController;
+use Olgun\PagePerformance\Vitals\WebVitalsScript;
+use Olgun\PagePerformance\Vitals\WebVitalsStore;
 
 /**
  * Registers the Blade component optimizer, debug-only fold invalidation &
@@ -56,6 +61,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
         $this->app->singleton(BladeConfig::class);
         $this->app->singleton(FoldManifest::class);
         $this->app->singleton(TraceRecorder::class);
+        $this->app->singleton(WebVitalsStore::class, static fn (): WebVitalsStore => WebVitalsStore::fromConfig());
 
         $this->app->singleton(TraceStore::class, static function (): TraceStore {
             $path = config()->string('page-performance.trace.path', storage_path('perf-traces'));
@@ -134,6 +140,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
         }
 
         $this->registerDebugTracer();
+        $this->registerVitalsSupport();
         $this->registerOctaneFlush();
 
         if (! $this->app->runningInConsole()) {
@@ -151,6 +158,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             TraceListCommand::class,
             TraceShowCommand::class,
             TraceClearCommand::class,
+            VitalsCommand::class,
         ];
 
         if (! $externalRuntime) {
@@ -332,6 +340,29 @@ final class PagePerformanceServiceProvider extends ServiceProvider
             }
 
             TraceMiddleware::register();
+        });
+    }
+
+    /**
+     * Register the `@perfVitals` Blade directive and opt-in RUM beacon route.
+     */
+    private function registerVitalsSupport(): void
+    {
+        Blade::directive('perfVitals', static function (string $expression): string {
+            $expr = trim($expression);
+
+            return $expr === ''
+                ? sprintf('<?php echo \\%s::render(); ?>', WebVitalsScript::class)
+                : sprintf('<?php echo \\%s::render(%s); ?>', WebVitalsScript::class, $expr);
+        });
+
+        $this->app->booted(static function (): void {
+            if (! WebVitalsScript::isEnabled()) {
+                return;
+            }
+
+            $endpoint = config()->string('page-performance.vitals.endpoint', '/_perf/vitals');
+            Route::post($endpoint, WebVitalsController::class)->name('page-performance.vitals.ingest');
         });
     }
 

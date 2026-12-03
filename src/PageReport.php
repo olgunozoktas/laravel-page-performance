@@ -196,6 +196,7 @@ final readonly class PageReport
         $resources = [];
         $eloquent = [];
         $cache = [];
+        $bundles = [];
 
         foreach ($this->sortedResults as $result) {
             $run = $result->representative();
@@ -216,6 +217,10 @@ final readonly class PageReport
 
             if ($run->cacheProfile !== []) {
                 $cache[$label] = $run->cacheProfile;
+            }
+
+            if ($run->bundleMetrics !== []) {
+                $bundles[$label] = $run->bundleMetrics;
             }
 
             if ($run->cpuMs > 0.0 || $run->peakMemoryMb > 0.0) {
@@ -249,6 +254,10 @@ final readonly class PageReport
 
         if ($cache !== []) {
             $data['cache'] = $cache;
+        }
+
+        if ($bundles !== []) {
+            $data['bundles'] = $bundles;
         }
 
         return $data;

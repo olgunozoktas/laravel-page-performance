@@ -270,6 +270,13 @@ final readonly class PageDiagnosis
         'image-missing-alt',
         'image-missing-dimensions',
         'lcp-lazy-conflict',
+        'first-image-lazy',
+        'font-display-missing',
+        'iframe-missing-dimensions',
+        'css-import-blocking',
+        'js-bundle-heavy',
+        'css-bundle-heavy',
+        'sourcemap-exposed',
         'excess-high-priority',
         'duplicate-alpine',
     ];

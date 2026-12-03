@@ -24,6 +24,18 @@ final class AddPerformanceHints
 
     private static string $cachedLinkHeader = '';
 
+    /** @var array<string, string> routePath => extracted Link header */
+    private static array $autoEarlyHintsCache = [];
+
+    private const int MAX_AUTO_ROUTES = 256;
+
+    public static function flushState(): void
+    {
+        self::$cachedPreloads = null;
+        self::$cachedLinkHeader = '';
+        self::$autoEarlyHintsCache = [];
+    }
+
     /**
      * @param  Closure(Request): Response  $next
      */
@@ -37,11 +49,121 @@ final class AddPerformanceHints
 
         $this->appendPreloadLinks($response);
 
+        if (config()->boolean('page-performance.auto_early_hints', false)) {
+            $this->appendAutoEarlyHints($request, $response);
+        }
+
         if ($publicCacheSeconds !== null && $publicCacheSeconds > 0) {
             $this->applySafePublicCache($response, $publicCacheSeconds);
         }
 
         return $response;
+    }
+
+    /**
+     * Extract safe RFC 8288 preload Link headers from rendered HTML:
+     * LCP hero `<img>` (`fetchpriority="high"`), up to 2 critical stylesheets,
+     * and up to 2 font preloads.
+     *
+     * @return list<string>
+     */
+    public static function extractEarlyHints(string $html): array
+    {
+        if ($html === '' || stripos($html, '<html') === false) {
+            return [];
+        }
+
+        $links = [];
+        /** @var array<string, true> $seen */
+        $seen = [];
+
+        // 1. LCP hero image (`fetchpriority="high"`).
+        if (stripos($html, 'fetchpriority') !== false && preg_match_all('/<img\b([^>]*)>/i', $html, $im) > 0) {
+            foreach ($im[1] as $attrs) {
+                if (
+                    preg_match('/\bfetchpriority\s*=\s*["\']high["\']/i', $attrs) === 1
+                    && preg_match('/\bsrc\s*=\s*["\']([^"\']+)["\']/i', $attrs, $sm) === 1
+                ) {
+                    $href = self::sanitizeHref($sm[1]);
+
+                    if ($href !== null && ! isset($seen[$href])) {
+                        $seen[$href] = true;
+                        $links[] = sprintf('<%s>; rel=preload; as=image; fetchpriority=high', $href);
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2. Render-critical stylesheets & font preloads from <head>.
+        $headEnd = stripos($html, '</head>');
+        $head = $headEnd !== false ? substr($html, 0, $headEnd) : substr($html, 0, 16_384);
+        $cssCount = 0;
+        $fontCount = 0;
+
+        if (preg_match_all('/<link\b([^>]*)>/i', $head, $lm) > 0) {
+            foreach ($lm[1] as $attrs) {
+                if (preg_match('/\bhref\s*=\s*["\']([^"\']+)["\']/i', $attrs, $hm) !== 1) {
+                    continue;
+                }
+
+                $href = self::sanitizeHref($hm[1]);
+
+                if ($href === null || isset($seen[$href])) {
+                    continue;
+                }
+
+                if ($cssCount < 2 && preg_match('/\brel\s*=\s*["\']stylesheet["\']/i', $attrs) === 1 && preg_match('/\bmedia\s*=\s*["\']print["\']/i', $attrs) !== 1) {
+                    $seen[$href] = true;
+                    $links[] = sprintf('<%s>; rel=preload; as=style', $href);
+                    $cssCount++;
+                } elseif ($fontCount < 2 && preg_match('/\brel\s*=\s*["\']preload["\']/i', $attrs) === 1 && preg_match('/\bas\s*=\s*["\']font["\']/i', $attrs) === 1) {
+                    $seen[$href] = true;
+                    $links[] = sprintf('<%s>; rel=preload; as=font; crossorigin', $href);
+                    $fontCount++;
+                }
+            }
+        }
+
+        return $links;
+    }
+
+    private function appendAutoEarlyHints(Request $request, Response $response): void
+    {
+        $routeKey = '/'.ltrim($request->path(), '/');
+
+        if (! array_key_exists($routeKey, self::$autoEarlyHintsCache)) {
+            $body = $response->getContent();
+
+            if (! is_string($body)) {
+                return;
+            }
+
+            if (count(self::$autoEarlyHintsCache) >= self::MAX_AUTO_ROUTES) {
+                self::$autoEarlyHintsCache = array_slice(self::$autoEarlyHintsCache, -128, null, true);
+            }
+
+            $extracted = self::extractEarlyHints($body);
+            self::$autoEarlyHintsCache[$routeKey] = implode(', ', $extracted);
+        }
+
+        $header = self::$autoEarlyHintsCache[$routeKey];
+
+        if ($header !== '') {
+            $response->headers->set('Link', $header, false);
+        }
+    }
+
+    private static function sanitizeHref(string $href): ?string
+    {
+        $trimmed = trim($href);
+
+        if ($trimmed === '' || str_starts_with($trimmed, 'data:') || strpbrk($trimmed, "\r\n<>") !== false) {
+            return null;
+        }
+
+        return $trimmed;
     }
 
     private function appendPreloadLinks(Response $response): void

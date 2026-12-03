@@ -11,6 +11,7 @@ use Olgun\PagePerformance\Benchmark\Cases\CodeAuditorCase;
 use Olgun\PagePerformance\Benchmark\Cases\EloquentCacheExplainCase;
 use Olgun\PagePerformance\Benchmark\Cases\HtmlAuditorCase;
 use Olgun\PagePerformance\Benchmark\Cases\HtmlWhitespaceCompactorCase;
+use Olgun\PagePerformance\Benchmark\Cases\LcpClsBundleEtagCase;
 use Olgun\PagePerformance\Benchmark\Cases\PageReportCase;
 use Olgun\PagePerformance\Benchmark\Cases\PhpCodeRulesCase;
 use Olgun\PagePerformance\Benchmark\Cases\QueryBottleneckCase;
@@ -182,6 +183,7 @@ final class BenchmarkRegistry
             new HtmlWhitespaceCompactorCase,
             new SvgSpriteDeduplicatorCase,
             new HtmlAuditorCase,
+            new LcpClsBundleEtagCase,
             new QueryBottleneckCase,
             new EloquentCacheExplainCase,
             new TraceRecorderCase,
