@@ -3,10 +3,11 @@
 Created: 2026-12-03 18:45:01
 Priority: **P2** (it builds on data that the sweep already collects, and Livewire pages are the main users of this package; not P1 because the gain is an estimate)
 GitHub Issue: [#71](https://github.com/olgunozoktas/laravel-page-performance/issues/71)
+Done: 2026-12-04 — branch `feat/livewire-lazy-candidate`: characteristic `livewire-lazy-candidate` (`src/Report/Extractors/LivewireLazyCandidateExtractor.php`, config `livewire_lazy.min_ms` and `livewire_lazy.ignore`); the island finding moved to a new idea item because the sweep measures no actions; next release after v0.12.0
 Tags: idea, go, back-end
 Approved: 2026-12-03
 Group: Livewire advice
-Need: not measured: on a real Livewire 4 application, record with `php artisan perf:pages --json` how many components have one region that takes most of the render time while an action changes another region; the idea is worth it when such components exist on the changed pages.
+Need: measured 2026-12-03 23:57+03:00 with `php artisan perf:pages --as=1 --repeat=3 --no-html-audit --json` on a Laravel + Livewire 4 application (PHP 8.4.28, `APP_DEBUG=true`, Livewire phase timing on): 132 pages answered, 118 with Livewire; 9 pages have a nested child that takes 75-92% of its parent's render (13-56 ms; 4 distinct children). The sweep measures no actions (its report says "Not measured: ... mutations"), so the island candidate cannot be measured from sweep data.
 Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Context
@@ -26,15 +27,15 @@ Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Items
 
-- [ ] **Measure first.** Run `php artisan perf:pages --json` on a real Livewire 4 application and record the candidate count in this file's `Need:` line.
-- [ ] **Add a finding** `livewire-lazy-candidate` in `src/Report/Extractors/LivewireFindingExtractor.php`: a component below the fold, or with a render time over a configured threshold, that the first response does not need.
-- [ ] **Add a finding** `livewire-island-candidate`: a component whose action round-trips re-render a large region that the action does not change. Read the action timings and the payload sizes that the sweep has.
-- [ ] **Keep it a characteristic, not a defect**: the app owner decides. Each finding names the component, the measured time and size, and the Livewire attribute or directive to try.
-- [ ] **Document** both findings in `README.md` (the diagnosis vocabulary) and in the package's agent skill.
+- [x] **Measure first.** Run `php artisan perf:pages --json` on a real Livewire 4 application and record the candidate count in this file's `Need:` line.
+- [x] **Add a finding** `livewire-lazy-candidate` in `src/Report/Extractors/LivewireFindingExtractor.php`: a component below the fold, or with a render time over a configured threshold, that the first response does not need. Built as its own extractor `src/Report/Extractors/LivewireLazyCandidateExtractor.php`: a nested child with at least 25% of its parent's render and at least `livewire_lazy.min_ms` (default 20 ms). The sweep cannot see the fold, so `livewire_lazy.ignore` lists the children that the first paint needs.
+- Moved to [`P3-2026-12-04-000500-idea-livewire-island-candidate-from-action-timings.md`](../P3-2026-12-04-000500-idea-livewire-island-candidate-from-action-timings.md): **Add a finding** `livewire-island-candidate`: a component whose action round-trips re-render a large region that the action does not change. Read the action timings and the payload sizes that the sweep has.
+- [x] **Keep it a characteristic, not a defect**: the app owner decides. Each finding names the component, the measured time and size, and the Livewire attribute or directive to try.
+- [x] **Document** the lazy finding in `README.md` (the diagnosis vocabulary) and in the package's agent skill (the island finding is documented with its new item).
 
 ## Acceptance
 
-- `vendor/bin/pest tests/Feature/LivewireIslandsAdvisorTest.php` passes. It proves: a slow, unchanged region gives `livewire-island-candidate`; a fast component gives nothing; a component that the first paint needs gives no lazy finding.
+- `vendor/bin/pest tests/Feature/LivewireLazyCandidateTest.php` passes (the island part moved to a new item, so the test file has this name). It proves: a dominant child over the threshold gives `livewire-lazy-candidate` with its time, share and parent; a child under `min_ms` or under 25% gives nothing; a child in `livewire_lazy.ignore` gives nothing; the finding is a characteristic, never a defect.
 - Each guard is broken in a `proof-copy run` copy, and a named test fails.
 - The owner sees: `php artisan perf:pages` lists the candidates on a Livewire page, with the time and size that made each one a candidate.
 
