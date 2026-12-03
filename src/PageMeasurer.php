@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use Olgun\PagePerformance\Audit\BundleBudgetAnalyzer;
 use Olgun\PagePerformance\Audit\HtmlAuditor;
 use Olgun\PagePerformance\Blade\BladeProfiler;
 use Olgun\PagePerformance\Blade\BladeRuntime;
@@ -206,7 +207,9 @@ final class PageMeasurer
         foreach ($runs as $idx => $run) {
             if ($idx === $medianIdx) {
                 $audit = $this->auditHtml ? HtmlAuditor::audit($run->html, $htmlChecks) : null;
-                $runs[$idx] = $run->finalizeRepresentative($audit, $run->compressedBytes(), $explainPlans);
+                $bundles = $this->auditHtml ? BundleBudgetAnalyzer::analyzeHtml($run->html) : [];
+                $bundleData = ($bundles['js_files'] ?? 0) > 0 || ($bundles['css_files'] ?? 0) > 0 ? $bundles : [];
+                $runs[$idx] = $run->finalizeRepresentative($audit, $run->compressedBytes(), $explainPlans, $bundleData);
             } else {
                 $runs[$idx] = $run->withoutHtmlBody();
             }

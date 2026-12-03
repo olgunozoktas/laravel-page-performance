@@ -17,6 +17,7 @@ final readonly class RequestMeasurement
      * @param  array<string, mixed>  $eloquentProfile
      * @param  array<string, mixed>  $cacheProfile
      * @param  list<array<string, mixed>>  $explainPlans
+     * @param  array<string, mixed>  $bundleMetrics
      */
     public function __construct(
         public int $status,
@@ -45,12 +46,14 @@ final readonly class RequestMeasurement
         public array $eloquentProfile = [],
         public array $cacheProfile = [],
         public array $explainPlans = [],
+        public array $bundleMetrics = [],
     ) {}
 
     /**
      * @param  list<array<string, mixed>>  $explainPlans
+     * @param  array<string, mixed>  $bundleMetrics
      */
-    public function finalizeRepresentative(?HtmlAuditResult $htmlAudit, int $compressedBytes, array $explainPlans = []): self
+    public function finalizeRepresentative(?HtmlAuditResult $htmlAudit, int $compressedBytes, array $explainPlans = [], array $bundleMetrics = []): self
     {
         return new self(
             status: $this->status,
@@ -73,6 +76,7 @@ final readonly class RequestMeasurement
             eloquentProfile: $this->eloquentProfile,
             cacheProfile: $this->cacheProfile,
             explainPlans: $explainPlans,
+            bundleMetrics: $bundleMetrics,
         );
     }
 
@@ -103,6 +107,7 @@ final readonly class RequestMeasurement
             eloquentProfile: $this->eloquentProfile,
             cacheProfile: $this->cacheProfile,
             explainPlans: $this->explainPlans,
+            bundleMetrics: $this->bundleMetrics,
         );
     }
 
@@ -234,6 +239,8 @@ final readonly class RequestMeasurement
         $lazyLoads = is_array($this->eloquentProfile['lazy_loads'] ?? null) ? count($this->eloquentProfile['lazy_loads']) : 0;
         $hydrated = is_int($this->eloquentProfile['total_hydrated'] ?? null) ? $this->eloquentProfile['total_hydrated'] : 0;
         $cacheDupReads = is_int($this->cacheProfile['duplicate_reads'] ?? null) ? $this->cacheProfile['duplicate_reads'] : 0;
+        /** @var list<string> $bundleFlags */
+        $bundleFlags = is_array($this->bundleMetrics['flags'] ?? null) ? $this->bundleMetrics['flags'] : [];
 
         return new PageDiagnosis(
             wallMs: $this->wallMs,
@@ -257,7 +264,7 @@ final readonly class RequestMeasurement
             queryBudget: $queryBudget,
             budgetsApply: $budgetsApply,
             runMedianMs: $runMedianMs,
-            htmlDefectLabels: $audit->defectLabels(),
+            htmlDefectLabels: array_values(array_unique([...$audit->defectLabels(), ...$bundleFlags])),
             htmlCharacteristicLabels: $audit->characteristicLabels(),
             lazyLoadCount: $lazyLoads,
             hydratedModels: $hydrated,
