@@ -122,14 +122,18 @@ final readonly class LcpAndClsExtendedCheck implements HtmlCheck
                 continue;
             }
 
-            // Skip tiny decorative icons (<= 32px explicit width and height).
+            // Skip tiny decorative icons (<= 32px any alt, or <= 48px with empty decorative alt="").
             if (
                 preg_match('/\bwidth\s*=\s*["\']?(\d+)/i', $attrs, $wm) === 1
                 && preg_match('/\bheight\s*=\s*["\']?(\d+)/i', $attrs, $hm) === 1
-                && (int) $wm[1] <= 32
-                && (int) $hm[1] <= 32
             ) {
-                continue;
+                $w = (int) $wm[1];
+                $h = (int) $hm[1];
+                $emptyAlt = preg_match('/\balt\s*=\s*(?:""|\'\')/i', $attrs) === 1;
+
+                if (($w <= 32 && $h <= 32) || ($emptyAlt && $w <= 48 && $h <= 48)) {
+                    continue;
+                }
             }
 
             // First real content image found: check whether it mistakenly uses loading="lazy".
