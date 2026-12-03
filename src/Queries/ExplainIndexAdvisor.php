@@ -40,6 +40,22 @@ final readonly class ExplainIndexAdvisor
         ?string $alias = null,
         ?string $nodeFilter = null,
     ): ?string {
+        $cols = self::suggestColumns($sql, $table, $alias, $nodeFilter);
+
+        return $cols === null ? null : self::format($table, $cols);
+    }
+
+    /**
+     * The columns of the index that {@see suggest()} would name, or null when it names none.
+     *
+     * @return non-empty-list<string>|null
+     */
+    public static function suggestColumns(
+        string $sql,
+        string $table,
+        ?string $alias = null,
+        ?string $nodeFilter = null,
+    ): ?array {
         $cols = [];
 
         if (is_string($nodeFilter) && $nodeFilter !== '') {
@@ -57,7 +73,40 @@ final readonly class ExplainIndexAdvisor
             return null;
         }
 
+        return $cols;
+    }
+
+    /**
+     * @param  non-empty-list<string>  $cols
+     */
+    public static function format(string $table, array $cols): string
+    {
         return sprintf('Consider index on %s(%s)', $table, implode(', ', $cols));
+    }
+
+    /**
+     * True when one existing index starts with exactly these columns, in this order (case is ignored).
+     *
+     * @param  list<string>  $cols
+     * @param  list<list<string>>  $existingIndexes  the column list of each index of the table
+     */
+    public static function coveredByExistingIndex(array $cols, array $existingIndexes): bool
+    {
+        if ($cols === []) {
+            return false;
+        }
+
+        $wanted = array_map(strtolower(...), $cols);
+
+        foreach ($existingIndexes as $indexColumns) {
+            $leading = array_map(strtolower(...), array_slice($indexColumns, 0, count($wanted)));
+
+            if ($leading === $wanted) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
