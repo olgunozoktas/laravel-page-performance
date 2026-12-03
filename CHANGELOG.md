@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.1
+
+- **`perf:benchmark` sets `opcache.file_update_protection` to `0` during a run (`BenchmarkRunner`):** the runner puts the old value back afterwards, also when a case throws, and the JSON `meta` records it as `opcache_file_update_protection`. With the PHP default (2 seconds), OPcache did not cache a view compiled in the last 2 seconds, so a run without `-d opcache.file_update_protection=0` was up to 9% slower (`blade.button-multikey-merge` 7.40 ms against 6.78 ms on PHP 8.4.28), and a `--compare` of two such runs showed a false difference. Now the flag makes no difference.
+- **`composer test` passes Pint again:** one test file used a fully qualified `Str` call; it now imports the class. No behaviour change.
+
 ## 0.13.0
 
 - **Native plain-PHP rules in `perf-audit` 0.3.0 (Rust):** the binary runs the 7 `PhpCodeRules` rules itself, with a PHP tokenizer that copies the tokens and lines of `PhpToken::tokenize()` and ports of `PhpLoopTracker` and the rule module. Its JSON says `"php_rules": true`, and `RustAuditorBridge` then skips its second PHP pass (an older binary still gets the PHP pass). On a 2,773-file Laravel and Livewire application, `perf:audit` through the bridge took 30.6 ms instead of 509.3 ms (median of 7), with the same findings; 0 differences in every field across 3,400 PHP files of three code bases. A single file as the scan root keeps its full path in the Rust output.
