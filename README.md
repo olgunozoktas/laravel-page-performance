@@ -385,7 +385,15 @@ Register `Olgun\PagePerformance\Http\Middleware\AddPerformanceHints` on public r
 ],
 ```
 
-Use `AddPerformanceHints::class.':60'` to attach `Cache-Control: public, max-age=60, s-maxage=60, stale-while-revalidate=120`. The formatted `Link` header is memoized across requests keyed by `page-performance.preload`, and the middleware refuses to mark a response public whenever the response sets a session cookie, contains a CSRF token (`_token` / `csrf-token`), or mounts a Livewire snapshot (`wire:snapshot`).
+Use `AddPerformanceHints::class.':60'` to attach `Cache-Control: public, max-age=60, s-maxage=60, stale-while-revalidate=120`. The formatted `Link` header is memoized across requests keyed by `page-performance.preload`. The middleware refuses to mark a response public when:
+
+- the response sets a cookie, contains a CSRF token (`_token` / `csrf-token`), or mounts a Livewire snapshot (`wire:snapshot`);
+- the request has an `Authorization` header (or HTTP basic auth), or its session holds a Laravel login key (`login_*`);
+- the app already set its own `private`, `no-store` or `no-cache` policy on the response.
+
+Limit: a bare `Cache-Control: no-cache` produces the same header string as Symfony's default (`no-cache, private`), so the middleware cannot tell it apart. To opt a route out, set `no-store` or `private`.
+
+With `page-performance.auto_early_hints` on, the middleware reads the high-priority LCP image, stylesheets and font preloads from the first response of each route, and memoizes the `Link` header by **host and path** (at most 256 routes). Two hosts (tenants, host-based locales) never share one header.
 
 ## Static code auditor (`perf:audit`)
 
@@ -778,6 +786,24 @@ vendor/bin/pest tests/Feature/MeasureRequestsTest.php   # perf:requests only
 Every detector is proved able to **fire** and able to **stay quiet** — including
 a page with nothing wrong, which must produce exactly `ok`. A detector that
 reports nothing everywhere cannot be told from a broken one.
+
+### Shared runtime with `laravel-blade-optimizer`
+
+The Blade runtime and the HTTP helpers also ship in the standalone
+`olgunozoktas/laravel-blade-optimizer` package. Maintainers keep the two copies
+equal with `bin/sync-blade-optimizer` (in the repository, not in the Composer
+package):
+
+```bash
+bin/sync-blade-optimizer            # plan: list each shared file that differs
+bin/sync-blade-optimizer --check    # exit 1 on drift or a missing file (CI)
+bin/sync-blade-optimizer --apply    # copy the shared files, with namespace and config key mapped
+```
+
+It maps `Olgun\PagePerformance` to `Olgun\BladeOptimizer` and `page-performance.`
+config keys to `blade-optimizer.`, and it never compares the four adapter files
+that differ on purpose. `--target=DIR` names the other checkout (default
+`../laravel-blade-optimizer`).
 
 ## Where this came from, and what else runs on it
 
