@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Thin launcher: the implementation lives in bin/blade-optimizer-sync/.
+exec php "$(dirname "$0")/blade-optimizer-sync/sync.php" "$@"
