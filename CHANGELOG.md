@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.0
+
+- **Native plain-PHP rules in `perf-audit` 0.3.0 (Rust):** the binary runs the 7 `PhpCodeRules` rules itself, with a PHP tokenizer that copies the tokens and lines of `PhpToken::tokenize()` and ports of `PhpLoopTracker` and the rule module. Its JSON says `"php_rules": true`, and `RustAuditorBridge` then skips its second PHP pass (an older binary still gets the PHP pass). On a 2,773-file Laravel and Livewire application, `perf:audit` through the bridge took 30.6 ms instead of 509.3 ms (median of 7), with the same findings; 0 differences in every field across 3,400 PHP files of three code bases. A single file as the scan root keeps its full path in the Rust output.
+- **Call-site sanitization of bound non-prop attributes (Blade compiler):** a compiled component call with no aware stack, spread, forward or repeated key, to a component with `@props` that reads `$attributes`, sanitizes its bound non-prop values at the call site, so the runtime loop does not run. Measured on PHP 8.4.28 with opcache on: 72 ns saved per call on a badge leaf (3.69%) and 57 ns on an icon leaf (6.46%); `blade.bound-attrs-leaf` 1.952 to 1.856 us and `blade.card-class-merge` 0.682 to 0.637 us; exact HTML parity.
+- **`livewire-lazy-candidate` characteristic (`perf:pages`):** names each nested Livewire child that took at least 25% of its parent's render and at least `livewire_lazy.min_ms` (default 20 ms), with its time, share and parent, and the hint to try lazy loading. It is a characteristic, never a defect. `livewire_lazy.ignore` lists the children that the first paint needs.
+- **Smarter `EXPLAIN` advice (`QueryExplainAnalyzer`, `ExplainIndexAdvisor`, new `ExplainTableCatalog`):** a scanned table with fewer estimated rows than `page-performance.explain_min_rows` (default 100) gets the label `SMALL-TABLE-SCAN`. The catalog reads PostgreSQL `reltuples` and each table's indexes once for each process. No index advice is given when an existing index already starts with the suggested columns.
+- **`perf:blade-parity --ignore-comments` and `parity_ignore_patterns`:** removes plain HTML comments from both renders (Livewire `<!--[if ...]-->` and `<!--[endif]-->` markers stay), and applies the application's `regex => replacement` normalizers from config. An invalid entry is skipped and named. A failed run with `minifyWhitespace(true)` prints a hint.
+- **A bare `no-cache` set by the application is kept (`AddPerformanceHints`):** the safe public cache now reads the raw `Cache-Control` directives that the application set, with a fallback to the old computed-header check. The documented limit of 0.12.0 is gone.
+- **Backlog:** #64, #65, #66, #71, #75 and #76 are done; #72, #73 and #74 are archived with their measurements; new items #86 (Blade compile-tier attribute parity) and #89 (Livewire island candidate from action timings).
+
 ## 0.12.0
 
 - **Safer automatic Early Hints and public cache headers (`AddPerformanceHints`):**
