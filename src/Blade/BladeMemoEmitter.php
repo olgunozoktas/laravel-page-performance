@@ -45,8 +45,8 @@ final readonly class BladeMemoEmitter
 
             return implode('', [
                 '<?php '.$rtInit,
-                sprintf('if (! $__perfRt->observing && isset($__perfRt->memoStore->entries[%s])): echo $__perfRt->memoStore->entries[%s]; ', $keyExport, $keyExport),
-                sprintf('elseif (($__perfMemoHit = $__perfRt->memoFetch(%s, %s, %s)) !== null): echo $__perfMemoHit; ', $keyExport, $nameExport, $pathExport),
+                // One hash lookup on an unobserved hit, and no memoFetch() call on an unobserved miss.
+                sprintf('if (($__perfMemoHit = $__perfRt->observing ? $__perfRt->memoFetch(%s, %s, %s) : ($__perfRt->memoStore->entries[%s] ?? null)) !== null): echo $__perfMemoHit; ', $keyExport, $nameExport, $pathExport, $keyExport),
                 'else: ob_start(); ?>',
                 $innerCall,
                 sprintf('<?php $__perfMemoHtml = (string) ob_get_clean(); $__perfRt->memoPut(%s, $__perfMemoHtml); echo $__perfMemoHtml; endif; ?>', $keyExport),
@@ -198,8 +198,7 @@ final readonly class BladeMemoEmitter
                 $keyFalse,
                 $keyNull,
             ),
-            'if (! $__perfRt->observing && $__perfMemoKey !== null && isset($__perfRt->memoStore->entries[$__perfMemoKey])): echo $__perfRt->memoStore->entries[$__perfMemoKey]; ',
-            sprintf('elseif ($__perfMemoKey !== null && ($__perfMemoHit = $__perfRt->memoFetch($__perfMemoKey, %s, %s)) !== null): echo $__perfMemoHit; ', $nameExport, $pathExport),
+            sprintf('if ($__perfMemoKey !== null && ($__perfMemoHit = $__perfRt->observing ? $__perfRt->memoFetch($__perfMemoKey, %s, %s) : ($__perfRt->memoStore->entries[$__perfMemoKey] ?? null)) !== null): echo $__perfMemoHit; ', $nameExport, $pathExport),
             sprintf('else: $__perfMemoAttrs = %s; ', $attrPhp),
             sprintf(
                 'if ($__perfMemoKey === null && ($__perfMemoHit = $__perfRt->memoFetchFor(%s, $__perfMemoAttrs, %s, %s, $__perfMemoKey)) !== null): echo $__perfMemoHit; ',

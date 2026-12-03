@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\LazyLoadingViolationException;
 use Illuminate\Support\Facades\Event;
 use ReflectionProperty;
+use WeakMap;
 
 /**
  * Non-destructive per-request Eloquent hydration and N+1 lazy-loading observer.
@@ -22,6 +23,12 @@ use ReflectionProperty;
  */
 final class EloquentProfiler
 {
+    /** The profiler that receives hydration events now; null between sweeps. */
+    private static ?self $current = null;
+
+    /** @var WeakMap<object, true>|null event dispatchers that already hold the listener */
+    private static ?WeakMap $registeredOn = null;
+
     private bool $subscribed = false;
 
     private bool $active = false;
@@ -63,8 +70,34 @@ final class EloquentProfiler
             $this->recordLazyLoad($model::class, $relation, $this->callSite());
         });
 
-        Event::listen('eloquent.retrieved:*', function (string $eventName, array $payload): void {
-            if (! $this->active) {
+        self::$current = $this;
+        self::registerHydrationListenerOnce();
+    }
+
+    /**
+     * Register the `eloquent.retrieved:*` listener once per event dispatcher. It forwards to the profiler that is
+     * subscribed now, so a sweep of N targets keeps one wildcard listener, not N closures on every hydrated model.
+     */
+    private static function registerHydrationListenerOnce(): void
+    {
+        $dispatcher = Event::getFacadeRoot();
+
+        if (! is_object($dispatcher)) {
+            return;
+        }
+
+        self::$registeredOn ??= new WeakMap;
+
+        if (isset(self::$registeredOn[$dispatcher])) {
+            return;
+        }
+
+        self::$registeredOn[$dispatcher] = true;
+
+        Event::listen('eloquent.retrieved:*', static function (string $eventName, array $payload): void {
+            $profiler = self::$current;
+
+            if ($profiler === null || ! $profiler->active) {
                 return;
             }
 
@@ -77,8 +110,8 @@ final class EloquentProfiler
                 return;
             }
 
-            $this->totalHydrated++;
-            $this->byModel[$class] = ($this->byModel[$class] ?? 0) + 1;
+            $profiler->totalHydrated++;
+            $profiler->byModel[$class] = ($profiler->byModel[$class] ?? 0) + 1;
         });
     }
 
@@ -109,6 +142,11 @@ final class EloquentProfiler
         }
 
         $this->subscribed = false;
+
+        if (self::$current === $this) {
+            self::$current = null;
+        }
+
         Model::preventLazyLoading($this->previousPreventLazy);
 
         /** @var (callable(Model, string, LazyLoadingViolationException): mixed)|null $prev */

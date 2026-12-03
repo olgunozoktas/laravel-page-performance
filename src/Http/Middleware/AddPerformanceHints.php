@@ -14,8 +14,10 @@ use Symfony\Component\HttpFoundation\Response;
  * and optional safe public-page caching.
  *
  * SAFETY INVARIANT: public `Cache-Control` is NEVER applied to a response that
- * contains a CSRF token, a `wire:snapshot`, or a `Set-Cookie` header, preventing
- * cross-visitor token/session leaks.
+ * contains a CSRF token, a `wire:snapshot`, or a `Set-Cookie` header, to a
+ * request with an `Authorization` header or a logged-in session, or over an
+ * explicit `private` / `no-store` / `no-cache` policy that the app set,
+ * preventing cross-visitor token/session leaks.
  */
 final class AddPerformanceHints
 {
@@ -28,6 +30,9 @@ final class AddPerformanceHints
     private static array $autoEarlyHintsCache = [];
 
     private const int MAX_AUTO_ROUTES = 256;
+
+    /** Symfony's computed defaults when the app set no `Cache-Control` of its own. */
+    private const array DEFAULT_CACHE_CONTROL = ['no-cache, private', 'private, must-revalidate'];
 
     public static function flushState(): void
     {
@@ -54,7 +59,7 @@ final class AddPerformanceHints
         }
 
         if ($publicCacheSeconds !== null && $publicCacheSeconds > 0) {
-            $this->applySafePublicCache($response, $publicCacheSeconds);
+            $this->applySafePublicCache($request, $response, $publicCacheSeconds);
         }
 
         return $response;
@@ -131,7 +136,8 @@ final class AddPerformanceHints
 
     private function appendAutoEarlyHints(Request $request, Response $response): void
     {
-        $routeKey = '/'.ltrim($request->path(), '/');
+        // Key by host + path: two hosts (tenants, host-based locales) never share one Link header.
+        $routeKey = $request->getHttpHost().'/'.ltrim($request->path(), '/');
 
         if (! array_key_exists($routeKey, self::$autoEarlyHintsCache)) {
             $body = $response->getContent();
@@ -223,9 +229,9 @@ final class AddPerformanceHints
         }
     }
 
-    private function applySafePublicCache(Response $response, int $maxAge): void
+    private function applySafePublicCache(Request $request, Response $response, int $maxAge): void
     {
-        if ($response->headers->getCookies() !== []) {
+        if ($response->headers->getCookies() !== [] || self::isPersonalRequest($request) || self::hasAppCachePolicy($response)) {
             return;
         }
 
@@ -249,5 +255,46 @@ final class AddPerformanceHints
             'Cache-Control',
             sprintf('public, max-age=%d, s-maxage=%d, stale-while-revalidate=%d', $maxAge, $maxAge, $stale),
         );
+    }
+
+    /**
+     * A request that carries credentials or a logged-in session gets a personal page.
+     * Reads the session keys only: it never resolves the user (no query on public routes).
+     */
+    private static function isPersonalRequest(Request $request): bool
+    {
+        if ($request->headers->has('Authorization') || $request->headers->has('PHP_AUTH_USER')) {
+            return true;
+        }
+
+        if (! $request->hasSession()) {
+            return false;
+        }
+
+        foreach (array_keys($request->session()->all()) as $key) {
+            if (str_starts_with((string) $key, 'login_')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * True when the app set its own `private`, `no-store` or `no-cache` policy.
+     * Symfony's computed defaults (no policy set) do not count. A bare `no-cache` computes to the same string as
+     * the default (`no-cache, private`), so it cannot be told apart: apps opt out with `no-store` or `private`.
+     */
+    private static function hasAppCachePolicy(Response $response): bool
+    {
+        $current = (string) $response->headers->get('Cache-Control', '');
+
+        if ($current === '' || in_array($current, self::DEFAULT_CACHE_CONTROL, true)) {
+            return false;
+        }
+
+        return $response->headers->hasCacheControlDirective('private')
+            || $response->headers->hasCacheControlDirective('no-store')
+            || $response->headers->hasCacheControlDirective('no-cache');
     }
 }
