@@ -191,14 +191,14 @@ final class BladeWrapper
             && preg_match('/\$slot\s*=/', $compiledBody) !== 1;
         $compiledBody = BladeEscaper::rewriteCompiledBody($compiledBody, $canDirectSlotHtml, $standardEcho, $slotIsRawString);
 
-        if ($folding) {
-            $trimmedBody = self::stripLeadingNoopPhpAndWhitespace($compiledBody);
-            $out .= ($trimmedBody !== '' && str_starts_with($trimmedBody, '<?'))
-                ? "ob_start();\n?>".$trimmedBody."<?php\necho ltrim((string) ob_get_clean());\n"
-                : '?>'.$trimmedBody."<?php\n";
-        } else {
-            $out .= "?>\n".$compiledBody."<?php\n";
-        }
+        // Match Laravel PhpEngine::evaluatePath()'s `ltrim(ob_get_clean())`:
+        // static-starting bodies emit directly with zero buffer overhead, while
+        // PHP-starting bodies (e.g. `@php ... @if(...)    {{ $html }} @endif`)
+        // buffer and ltrim so leading indentation never leaks as visible spaces.
+        $trimmedBody = self::stripLeadingNoopPhpAndWhitespace($compiledBody);
+        $out .= ($trimmedBody !== '' && str_starts_with($trimmedBody, '<?'))
+            ? "ob_start();\ntry {\n?>".$trimmedBody."<?php\necho ltrim((string) ob_get_clean());\n} catch (\\Throwable \$__perfErr) {\nob_end_clean();\nthrow \$__perfErr;\n}\n"
+            : '?>'.$trimmedBody."<?php\n";
 
         if ($usesThis) {
             $out .= "};\n";

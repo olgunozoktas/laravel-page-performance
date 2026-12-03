@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Compiled PHP-starting Blade component `ltrim()` parity (`BladeWrapper`):** applies `stripLeadingNoopPhpAndWhitespace()` and exception-safe `ltrim(ob_get_clean())` ONLY when a compiled component body starts with `<?` (e.g. `@php ... @if(...)    {{ $html }} @endif`), matching Laravel's `PhpEngine::evaluatePath()` byte-for-byte while keeping all static-starting components on the zero-buffer fast-path.
+- **Higher-precision plain-PHP static rules (`PhpCodeRules`, `PhpLoopTracker`):** ignores semi-reserved method/member names (`function for(...)`, `->for(...)`, `::while(...)`), terminates `do { ... } while (...);` and braceless loop headers cleanly on `;`, allows batched chunk writes (`foreach (array_chunk(...) as $chunk)` with `insert`/`upsert`), and restricts `php-unbounded-get` to empty or array-literal `::all()` calls on model-eligible classes.
+- **Table-scoped SQL `EXPLAIN` index advisor (`ExplainIndexAdvisor`, `QueryExplainAnalyzer`):** extracts columns from PostgreSQL `Seq Scan` node `Filter` expressions or strictly `$table`/`$alias`-qualified predicates (never attributing outer query columns to joined/subquery tables, never recommending redundant single-column `id` primary-key indexes) and always surfaces nested `Seq Scan(table)` nodes in `plan_summary`.
+- **Refined `first-image-lazy` icon threshold (`LcpAndClsExtendedCheck`):** skips decorative `<= 48px` icons with empty `alt=""` while continuing to flag lazy hero and content images.
+
 ## 0.11.0
 
 - **Eloquent hydration, N+1 lazy-loading, Cache profiling, Read-only SQL `EXPLAIN`, `perf:doctor`, & 7 Plain-PHP Static Audit Rules (`EloquentProfiler`, `CacheProfiler`, `QueryExplainAnalyzer`, `PhpCodeRules`, `MeasurementObservers`, `DoctorCommand`):**
