@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`perf:benchmark --wait-quiet` (`QuietMachineWait`, `BenchmarkRunner`):** before each case, the runner waits until the 1-minute load is at most `--quiet-load` (default: the core count), for at most `--wait-timeout` seconds (default `120`). After the timeout the case runs, and the output and `meta.quiet_wait` (`limit`, `timeout_seconds`, `waited_seconds`, `timed_out`) name it. Without the option nothing waits. Each result now records `load_at_start`, also without the option. Reason: in the release benchmark of 2026-12-06, 31 of 41 runs got the BUSY warning, and two runs of the same code differed by 27% to 63%. Closes [#103](https://github.com/olgunozoktas/laravel-page-performance/issues/103).
 - **Benchmark re-run of every harness release (`docs/benchmarks/2026-12-06/`):** every `bin/benchmark` case of every release from `v0.10.0` to `v0.13.2` (15 to 21 cases) on PHP 8.4.28, 5 rounds, with the raw JSON. The README has a short table. Documentation only; no code change.
 
 ## 0.13.2

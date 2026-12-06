@@ -73,6 +73,7 @@ A design pattern adds indirection; when a component is small, fixed, or on an in
 - **`BladeCompiler::compileTag()`** (`src/Blade/BladeCompiler.php`): three fixed compilation tiers (`fold` → `memo` → `compiled`) in ~40 lines. Keeping them inline avoids extra classes across both repositories.
 - **`CodeAuditor::scanSource()`** (`src/Audit/CodeAuditor.php`): single-pass line loop with file-level token pre-guards to maintain speed and line-for-line parity with `rust/perf-audit/`.
 - **`QueryBottleneckAnalyzer::sqlFlags()`** (`src/QueryBottleneckAnalyzer.php`): five compact static regex guards (`SELECT *`, `LEADING-%`, `FUNC-IN-WHERE`, `OFFSET`, `ORDER-RAND`) with zero object allocations.
+- **`QuietMachineWait`** (`src/Benchmark/QuietMachineWait.php`): one loop that reads the load, sleeps and stops at a limit or a timeout. No pattern: the load reader, the sleep and the clock are plain closures in the constructor, so a test drives a falling load without a real wait.
 - **`laravel-blade-optimizer`**: intentionally excludes profiling, auditing, and benchmark subsystems from its production `src/` tree to keep production `vendor/` lean.
 
 ## Benchmarking Workflow (Run After Every Optimization)
@@ -88,6 +89,8 @@ php -d opcache.enable_cli=1 bin/benchmark --runs=7 --save=/tmp/before.json
 # 3. Compare against the baseline, fail on >15% regression or any parity diff, and print a Markdown table
 php -d opcache.enable_cli=1 bin/benchmark --runs=7 --compare=/tmp/before.json --fail-on-regression=15 --format=markdown
 ```
+
+On a busy machine, add `--wait-quiet` to both runs: before each case it waits (at most `--wait-timeout`, default 120 s) until the 1-minute load is at most the core count (or `--quiet-load`). Each result records `load_at_start`, so a comparison can show which cases ran on a busy machine.
 
 Inside any host Laravel application:
 
