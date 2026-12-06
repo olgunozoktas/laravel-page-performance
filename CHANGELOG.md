@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Benchmark re-run of every harness release (`docs/benchmarks/2026-12-06/`):** every `bin/benchmark` case of every release from `v0.10.0` to `v0.13.2` (15 to 21 cases) on PHP 8.4.28, 5 rounds, with the raw JSON. The README has a short table. Documentation only; no code change.
+
 ## 0.13.2
 
 - **Rate limit on the public vitals beacon (`WebVitalsController::registerRoute()`):** `POST /_perf/vitals` now has a limit of 60 beacons per minute for each client IP (`page-performance.vitals.throttle`; `0` turns it off). Before, one client could send beacons without a limit, fill the store with fake samples, and push the real ones out of the `max_entries` window.
