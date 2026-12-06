@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 
 
 - **Rate limit on the public vitals beacon (`WebVitalsController::registerRoute()`):** `POST /_perf/vitals` now has a limit of 60 beacons per minute for each client IP (`page-performance.vitals.throttle`; `0` turns it off). Before, one client could send beacons without a limit, fill the store with fake samples, and push the real ones out of the `max_entries` window.
 - **No cross-visitor Early Hints in a long-lived worker (`AddPerformanceHints`):** with `auto_early_hints` on, a personal request (an `Authorization` or `PHP_AUTH_USER` header, or a session key that starts with `login_`) gets the `Link` header of its own page, and the header does not go into the route cache. Before, under Octane, the first visitor of a route set the cached header for all later visitors, so a logged-in user's LCP image URL (an avatar) could go to other visitors.
