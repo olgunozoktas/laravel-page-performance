@@ -6,6 +6,8 @@ namespace Olgun\PagePerformance\Vitals;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Routing\Middleware\ThrottleRequests;
+use Illuminate\Support\Facades\Route;
 
 /**
  * Strict, bounded ingestion endpoint (`POST /_perf/vitals`) for the `@perfVitals`
@@ -17,6 +19,25 @@ use Illuminate\Http\Response;
 final readonly class WebVitalsController
 {
     public const int MAX_PAYLOAD_BYTES = 2_048;
+
+    public const string ROUTE_NAME = 'page-performance.vitals.ingest';
+
+    /**
+     * Register the public beacon route. `vitals.throttle` beacons per minute per
+     * client IP (default 60; 0 turns the limit off) keep a flood from filling
+     * the store with fake samples and from evicting the real ones.
+     */
+    public static function registerRoute(): void
+    {
+        $endpoint = config()->string('page-performance.vitals.endpoint', '/_perf/vitals');
+        $perMinute = config()->integer('page-performance.vitals.throttle', 60);
+
+        $route = Route::post($endpoint, self::class)->name(self::ROUTE_NAME);
+
+        if ($perMinute > 0) {
+            $route->middleware(ThrottleRequests::class.':'.$perMinute.',1');
+        }
+    }
 
     public function __invoke(Request $request, WebVitalsStore $store): Response
     {

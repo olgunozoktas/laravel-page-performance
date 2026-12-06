@@ -406,7 +406,9 @@ Use `AddPerformanceHints::class.':60'` to attach `Cache-Control: public, max-age
 
 The middleware reads the directives that the app set itself (Symfony keeps them apart from the computed header), so a bare `Cache-Control: no-cache` is kept, although its computed header equals Symfony's default (`no-cache, private`). If a future Symfony release no longer keeps those raw directives, the middleware falls back to the computed header, and a bare `no-cache` then looks like the default: set `no-store` or `private` to opt a route out on every Symfony release.
 
-With `page-performance.auto_early_hints` on, the middleware reads the high-priority LCP image, stylesheets and font preloads from the first response of each route, and memoizes the `Link` header by **host and path** (at most 256 routes). Two hosts (tenants, host-based locales) never share one header.
+With `page-performance.auto_early_hints` on, the middleware reads the high-priority LCP image, stylesheets and font preloads from the first response of each route, and memoizes the `Link` header by **host and path** (at most 256 routes). Two hosts (tenants, host-based locales) never share one header. A personal request (an `Authorization` header, HTTP basic auth, or a `login_*` session key) gets the header of its own page and never fills the cache, so under Octane a logged-in user's LCP image (an avatar) never goes to the next visitor.
+
+The `@perfVitals` beacon route (`POST /_perf/vitals`, opt-in with `PAGE_PERFORMANCE_VITALS_ENABLED=true`) accepts at most `page-performance.vitals.throttle` beacons per minute for each client IP (default `60`; `0` turns the limit off). A client over the limit gets `429`.
 
 ## Static code auditor (`perf:audit`)
 

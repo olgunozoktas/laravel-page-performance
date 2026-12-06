@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Rate limit on the public vitals beacon (`WebVitalsController::registerRoute()`):** `POST /_perf/vitals` now has a limit of 60 beacons per minute for each client IP (`page-performance.vitals.throttle`; `0` turns it off). Before, one client could send beacons without a limit, fill the store with fake samples, and push the real ones out of the `max_entries` window.
+- **No cross-visitor Early Hints in a long-lived worker (`AddPerformanceHints`):** with `auto_early_hints` on, a personal request (an `Authorization` or `PHP_AUTH_USER` header, or a session key that starts with `login_`) gets the `Link` header of its own page, and the header does not go into the route cache. Before, under Octane, the first visitor of a route set the cached header for all later visitors, so a logged-in user's LCP image URL (an avatar) could go to other visitors.
+- **Smaller Composer download:** `docs/`, `assets/`, `.github/`, `AGENTS.md` and `CLAUDE.md` are now `export-ignore`. The dist zip goes from 415.5 KB to 344.9 KB (-17%), measured with `git archive --format=zip`. The agent skill in `.claude/skills/page-performance` still ships.
+
 ## 0.13.1
 
 - **`perf:benchmark` sets `opcache.file_update_protection` to `0` during a run (`BenchmarkRunner`):** the runner puts the old value back afterwards, also when a case throws, and the JSON `meta` records it as `opcache_file_update_protection`. With the PHP default (2 seconds), OPcache did not cache a view compiled in the last 2 seconds, so a run without `-d opcache.file_update_protection=0` was up to 9% slower (`blade.button-multikey-merge` 7.40 ms against 6.78 ms on PHP 8.4.28), and a `--compare` of two such runs showed a false difference. Now the flag makes no difference.

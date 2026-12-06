@@ -7,7 +7,6 @@ namespace Olgun\PagePerformance;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Event;
-use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\ServiceProvider;
@@ -374,8 +373,7 @@ final class PagePerformanceServiceProvider extends ServiceProvider
                 return;
             }
 
-            $endpoint = config()->string('page-performance.vitals.endpoint', '/_perf/vitals');
-            Route::post($endpoint, WebVitalsController::class)->name('page-performance.vitals.ingest');
+            WebVitalsController::registerRoute();
         });
     }
 
