@@ -295,6 +295,8 @@ return [
         'endpoint' => '/_perf/vitals',
         'path' => storage_path('perf-vitals/vitals.jsonl'),
         'max_entries' => 5_000,
+        // Beacons per minute per client IP on the public endpoint (0 = no limit).
+        'throttle' => 60,
     ],
 
     /*

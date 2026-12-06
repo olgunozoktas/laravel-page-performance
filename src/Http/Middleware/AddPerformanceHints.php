@@ -141,6 +141,19 @@ final class AddPerformanceHints
 
     private function appendAutoEarlyHints(Request $request, Response $response): void
     {
+        // A personal page (a logged-in user's avatar as the LCP image) never fills the cache that a
+        // long-lived worker (Octane) shares with the next visitor: its header is read for this response only.
+        if (self::isPersonalRequest($request)) {
+            $body = $response->getContent();
+            $header = is_string($body) ? implode(', ', self::extractEarlyHints($body)) : '';
+
+            if ($header !== '') {
+                $response->headers->set('Link', $header, false);
+            }
+
+            return;
+        }
+
         // Key by host + path: two hosts (tenants, host-based locales) never share one Link header.
         $routeKey = $request->getHttpHost().'/'.ltrim($request->path(), '/');
 

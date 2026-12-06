@@ -38,8 +38,8 @@ namespace Olgun\PagePerformance;
  * that is the shape this catches.
  *
  * IT NEVER HOLDS A BINDING VALUE. Bindings are the payer's name, their email,
- * a provider reference — every class `.claude/skills/board-privacy` marks as
- * never-public — and this digest's output reaches a terminal, a report file and
+ * a provider reference — personal data that must never be made public —
+ * and this digest's output reaches a terminal, a report file and
  * an agent transcript. Grouping only needs to know whether two binding sets are
  * the SAME, never what they were, so `of()` hashes them at the boundary and the
  * raw values are never stored. Nothing downstream can leak what was never kept.
