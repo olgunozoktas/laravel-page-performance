@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use Olgun\PagePerformance\Benchmark\BenchmarkBaseline;
 use Olgun\PagePerformance\Benchmark\BenchmarkRegistry;
 use Olgun\PagePerformance\Benchmark\BenchmarkRunner;
+use Olgun\PagePerformance\Benchmark\QuietMachineWait;
 use Olgun\PagePerformance\Benchmark\Reporters\BenchmarkReporter;
 use Olgun\PagePerformance\Benchmark\Reporters\JsonBenchmarkReporter;
 use Olgun\PagePerformance\Benchmark\Reporters\MarkdownBenchmarkReporter;
@@ -34,6 +35,9 @@ final class RunBenchmarks extends Command
         {--save= : Save immutable JSON baseline snapshot to this path}
         {--compare= : Compare results against a saved JSON baseline snapshot}
         {--fail-on-regression= : Fail with exit code 1 if any benchmark regresses above this % (e.g. 15)}
+        {--wait-quiet : Before each case, wait until the 1-minute load is at most --quiet-load}
+        {--quiet-load= : The highest quiet 1-minute load for --wait-quiet (default: the core count)}
+        {--wait-timeout=120 : The most seconds that --wait-quiet waits before one case; then the case runs}
         {--list : List matching benchmark cases without executing them}';
 
     protected $description = 'Run repeatable CPU, parity, and baseline-diff benchmarks across Blade, HTML, SQL, and Audit subsystems';
@@ -100,8 +104,26 @@ final class RunBenchmarks extends Command
         $warmup = max(1, (int) $this->option('warmup'));
         $scale = is_numeric($this->option('scale')) ? max(0.01, (float) $this->option('scale')) : 1.0;
 
+        $wait = $this->option('wait-quiet') === true ? new QuietMachineWait(
+            limit: is_numeric($this->option('quiet-load')) ? max(0.0, (float) $this->option('quiet-load')) : null,
+            timeoutSeconds: is_numeric($this->option('wait-timeout')) ? max(0, (int) $this->option('wait-timeout')) : QuietMachineWait::DEFAULT_TIMEOUT_SECONDS,
+        ) : null;
+
+        if ($wait instanceof QuietMachineWait && $wait->limit() === null) {
+            $this->components->warn('--wait-quiet: the core count is unknown and --quiet-load is not set, so nothing waits.');
+        }
+
         $runner = new BenchmarkRunner;
-        $snapshot = $runner->run($cases, $runs, $warmup, $scale);
+        $snapshot = $runner->run(
+            $cases,
+            $runs,
+            $warmup,
+            $scale,
+            wait: $wait,
+            onWait: $wait instanceof QuietMachineWait && $reporter instanceof TableBenchmarkReporter
+                ? fn (string $line) => $this->line('  '.$line)
+                : null,
+        );
 
         $savePath = $this->option('save');
 
@@ -130,6 +152,32 @@ final class RunBenchmarks extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * @param  array<mixed>  $wait
+     */
+    private function renderQuietWait(array $wait): void
+    {
+        $timedOut = is_array($wait['timed_out'] ?? null) ? array_values(array_filter($wait['timed_out'], 'is_string')) : [];
+
+        $this->components->twoColumnDetail(
+            '<options=bold>Quiet wait</>',
+            sprintf(
+                'load at most %s · waited %s s in total%s',
+                is_numeric($wait['limit'] ?? null) ? number_format((float) $wait['limit'], 1) : 'unknown',
+                is_numeric($wait['waited_seconds'] ?? null) ? number_format((float) $wait['waited_seconds'], 1) : '0.0',
+                $timedOut === [] ? '' : sprintf(' · %d case(s) timed out', count($timedOut)),
+            ),
+        );
+
+        if ($timedOut !== []) {
+            $this->line(sprintf(
+                '  <bg=yellow;fg=black> WARN </> These cases ran after the %s s timeout on a busy machine: %s',
+                is_numeric($wait['timeout_seconds'] ?? null) ? (string) (int) $wait['timeout_seconds'] : '?',
+                implode(', ', $timedOut),
+            ));
+        }
     }
 
     private function resolveReporter(string $format): ?BenchmarkReporter
@@ -176,6 +224,10 @@ final class RunBenchmarks extends Command
 
         if (is_string($meta['load_warning'] ?? null) && $meta['load_warning'] !== '') {
             $this->line(sprintf('  <bg=yellow;fg=black> WARN </> %s', $meta['load_warning']));
+        }
+
+        if (is_array($meta['quiet_wait'] ?? null)) {
+            $this->renderQuietWait($meta['quiet_wait']);
         }
 
         ['headers' => $headers, 'rows' => $rows] = $reporter->tableData($snapshot, $comparison);
