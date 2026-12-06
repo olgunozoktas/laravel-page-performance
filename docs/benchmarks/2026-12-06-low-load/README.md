@@ -143,5 +143,5 @@ The change from the busy run (`docs/benchmarks/2026-12-06/`) to this run, for th
 
 A load under the core count is not enough on this machine: the noise at a load of 11 to 14 is still 1.36x (median) between rounds. For the next release benchmark:
 
-- Use `perf:benchmark --wait-quiet --quiet-load=<a low value>` (in `dev` after `v0.13.2`) so that each case waits for a lower load, for example `--quiet-load=4`.
+- Use `perf:benchmark --wait-quiet --quiet-load=<a low value>` (from `v0.13.3`) so that each case waits for a lower load, for example `--quiet-load=4`.
 - Or run when `uptime` shows a 1-minute load under about 4.

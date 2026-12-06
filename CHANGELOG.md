@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.3
 
 - **`perf:benchmark --wait-quiet` (`QuietMachineWait`, `BenchmarkRunner`):** before each case, the runner waits until the 1-minute load is at most `--quiet-load` (default: the core count), for at most `--wait-timeout` seconds (default `120`). After the timeout the case runs, and the output and `meta.quiet_wait` (`limit`, `timeout_seconds`, `waited_seconds`, `timed_out`) name it. Without the option nothing waits. Each result now records `load_at_start`, also without the option. Reason: in the release benchmark of 2026-12-06, 31 of 41 runs got the BUSY warning, and two runs of the same code differed by 27% to 63%. Closes [#103](https://github.com/olgunozoktas/laravel-page-performance/issues/103).
 - **Benchmark at a lower load (`docs/benchmarks/2026-12-06-low-load/`):** the same benchmark, 40 runs, each release started at a 1-minute load under 14. It confirms the three Blade speedups (2.49x, 1.47x, 1.23x, best round), corrects `audit.php-code-rules` at `v0.11.1` (89.9 us, not 117.7 us), and shows a +18% step in `query.eloquent-cache-explain` at `v0.11.1`. Documentation only; no code change.
