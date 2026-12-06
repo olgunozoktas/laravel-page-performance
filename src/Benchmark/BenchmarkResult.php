@@ -31,7 +31,33 @@ final readonly class BenchmarkResult
         public bool $parityPassed,
         public array $cpuSamplesMs = [],
         public array $wallSamplesMs = [],
+        public ?float $loadAtStart = null,
     ) {}
+
+    /** The same result with the 1-minute load that the runner read just before the case started. */
+    public function withLoadAtStart(?float $load): self
+    {
+        return new self(
+            id: $this->id,
+            suite: $this->suite,
+            label: $this->label,
+            iterations: $this->iterations,
+            runs: $this->runs,
+            medianCpuMs: $this->medianCpuMs,
+            minCpuMs: $this->minCpuMs,
+            maxCpuMs: $this->maxCpuMs,
+            medianWallMs: $this->medianWallMs,
+            spreadPercent: $this->spreadPercent,
+            memoryDeltaKb: $this->memoryDeltaKb,
+            outputBytes: $this->outputBytes,
+            outputHash: $this->outputHash,
+            parityChecked: $this->parityChecked,
+            parityPassed: $this->parityPassed,
+            cpuSamplesMs: $this->cpuSamplesMs,
+            wallSamplesMs: $this->wallSamplesMs,
+            loadAtStart: $load,
+        );
+    }
 
     public function microsecondsPerOp(): float
     {
@@ -60,6 +86,7 @@ final readonly class BenchmarkResult
             'output_hash' => $this->outputHash,
             'parity_checked' => $this->parityChecked,
             'parity_passed' => $this->parityPassed,
+            'load_at_start' => $this->loadAtStart === null ? null : round($this->loadAtStart, 2),
         ];
     }
 
@@ -84,6 +111,7 @@ final readonly class BenchmarkResult
             outputHash: self::str($data['output_hash'] ?? ''),
             parityChecked: (bool) ($data['parity_checked'] ?? false),
             parityPassed: (bool) ($data['parity_passed'] ?? true),
+            loadAtStart: is_numeric($data['load_at_start'] ?? null) ? (float) $data['load_at_start'] : null,
         );
     }
 

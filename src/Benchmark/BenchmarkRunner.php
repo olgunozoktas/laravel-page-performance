@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Olgun\PagePerformance\Benchmark;
 
+use Closure;
 use Olgun\PagePerformance\LoadState;
 use Olgun\PagePerformance\OpcacheState;
 
@@ -19,14 +20,28 @@ use Olgun\PagePerformance\OpcacheState;
  * a compiled view that is younger than 2 seconds, so a case that compiles its
  * views at run time includes them uncached, and two runs with different values
  * give a false difference (up to 9% on `blade.button-multikey-merge`).
+ *
+ * Each result records the 1-minute load just before its case (`load_at_start`).
+ * With a {@see QuietMachineWait}, the runner first waits for a quiet machine
+ * before each case, and the meta records the wait (`quiet_wait`).
  */
 final readonly class BenchmarkRunner
 {
     public const FILE_UPDATE_PROTECTION = 'opcache.file_update_protection';
 
+    /** @var Closure(): ?float */
+    private Closure $readLoad;
+
+    /** @param  (Closure(): ?float)|null  $readLoad  The 1-minute load now; a test gives a fixed one. */
+    public function __construct(?Closure $readLoad = null)
+    {
+        $this->readLoad = $readLoad ?? static fn (): ?float => (new LoadState)->load();
+    }
+
     /**
      * @param  list<BenchmarkCase>  $cases
      * @param  (callable(BenchmarkResult): void)|null  $onCaseComplete
+     * @param  (Closure(string): void)|null  $onWait  Gets one line when a wait for a quiet machine starts.
      */
     public function run(
         array $cases,
@@ -34,6 +49,8 @@ final readonly class BenchmarkRunner
         int $warmup = 1,
         float $scale = 1.0,
         ?callable $onCaseComplete = null,
+        ?QuietMachineWait $wait = null,
+        ?Closure $onWait = null,
     ): BenchmarkBaseline {
         $previous = ini_get(self::FILE_UPDATE_PROTECTION);
 
@@ -43,9 +60,21 @@ final readonly class BenchmarkRunner
 
         try {
             $results = [];
+            $waitedSeconds = 0.0;
+            $timedOut = [];
 
             foreach ($cases as $case) {
-                $result = $case->execute($runs, $warmup, $scale);
+                if ($wait instanceof QuietMachineWait) {
+                    $outcome = $wait->untilQuiet($onWait);
+                    $waitedSeconds += $outcome['waited_seconds'];
+
+                    if ($outcome['timed_out']) {
+                        $timedOut[] = $case->id();
+                    }
+                }
+
+                $load = ($this->readLoad)();
+                $result = $case->execute($runs, $warmup, $scale)->withLoadAtStart($load);
                 $results[$result->id] = $result;
 
                 if ($onCaseComplete !== null) {
@@ -53,8 +82,15 @@ final readonly class BenchmarkRunner
                 }
             }
 
+            $quietWait = $wait instanceof QuietMachineWait ? [
+                'limit' => $wait->limit(),
+                'timeout_seconds' => $wait->timeoutSeconds(),
+                'waited_seconds' => round($waitedSeconds, 1),
+                'timed_out' => $timedOut,
+            ] : null;
+
             return new BenchmarkBaseline(
-                meta: self::captureMeta($runs, $warmup, $scale),
+                meta: self::captureMeta($runs, $warmup, $scale, $quietWait),
                 results: $results,
             );
         } finally {
@@ -65,9 +101,10 @@ final readonly class BenchmarkRunner
     }
 
     /**
+     * @param  array{limit: ?float, timeout_seconds: int, waited_seconds: float, timed_out: list<string>}|null  $quietWait
      * @return array<string, mixed>
      */
-    public static function captureMeta(int $runs, int $warmup, float $scale): array
+    public static function captureMeta(int $runs, int $warmup, float $scale, ?array $quietWait = null): array
     {
         $opcacheEnabled = (new OpcacheState)->enabled();
         $load = (new LoadState)->measured();
@@ -79,6 +116,7 @@ final readonly class BenchmarkRunner
             'opcache_cli' => $opcacheEnabled,
             'opcache_file_update_protection' => self::fileUpdateProtection(),
             'load_warning' => $load->warning(),
+            'quiet_wait' => $quietWait,
             'runs' => max(1, $runs),
             'warmup' => max(1, $warmup),
             'scale' => round(max(0.01, $scale), 3),
