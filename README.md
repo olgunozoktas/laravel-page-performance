@@ -59,9 +59,9 @@ Livewire is **optional**. Without it you get every page-level metric, the Blade 
 - **Production Blade & HTML Runtime:** parent `.blade.php` fast `EncodedHtmlEscaper` echoes (`2.45x` faster flat Blade views), safe `@perfCache` fragment caching (CSRF/Livewire/CSP-nonce guarded), direct CV `@props` compiler (no `extract()`), preamble hoisting, single-echo slot `ob_start()` elision, zero-`BladeSlot` string slots, multi-key bagless `BladeAttributeRenderer`, inline 1-prop scalar memo, `View::share()` parity, dynamic pass-through folding (`autoSafeFold`), `@unblaze`, `FoldManifest`, collection-free `BladeAttributeBag`, single-file OPcache bundle (`perf:blade:warm`), compile-time HTML compaction (`BladeWhitespaceCompactor`), `DeduplicateSvgIcons`, `AddPerformanceHints` (with `auto_early_hints`), `AddWeakEtag`, `@perfVitals`, and Speculation Rules.
 - **Profiling, Audits & Benchmarks:** `perf:pages` / `perf:requests` (`--queries`, `--explain`, Eloquent hydration & lazy-load tracking, Cache profiling, JS/CSS bundle budgets, extended LCP/INP/CLS checks), `perf:doctor`, `perf:vitals`, `perf:benchmark` (21 built-in benchmarks), `perf:blade-parity`, `perf:blade-plan`, 29-rule PHP/Rust `perf:audit`, and the unified Blade + SQL + Memory Flame-Chart Profiler (`/_perf/profiler`, `perf:trace:*`).
 
-## Performance: Previous Versions vs Now (`v0.2.0` → `v0.11.0`)
+## Performance: Previous Versions vs Now (`v0.2.0` → `v0.13.2`)
 
-Every release from `v0.2.0` (stock Laravel Blade baseline) through `v0.6.0` was benchmarked in isolation from its git tag on the same machine (`PHP 8.4.28`, `opcache.enable_cli=1`, Apple Silicon, `2026-12-01`), followed by head-to-head hot-path benchmarks for `v0.7.0` (`2026-12-01`), `v0.8.0` (`2026-12-02`), `v0.9.0` (`2026-12-02`), `v0.10.0` (`2026-12-02`), and `v0.11.0` (`2026-12-03`) with **100% byte-for-byte HTML parity** across all rendering modes.
+Every release from `v0.2.0` (stock Laravel Blade baseline) through `v0.6.0` was benchmarked in isolation from its git tag on the same machine (`PHP 8.4.28`, `opcache.enable_cli=1`, Apple Silicon, `2026-12-01`), followed by head-to-head hot-path benchmarks for `v0.7.0` (`2026-12-01`), `v0.8.0` (`2026-12-02`), `v0.9.0` (`2026-12-02`), `v0.10.0` (`2026-12-02`), and `v0.11.0` (`2026-12-03`) with **100% byte-for-byte HTML parity** across all rendering modes. On `2026-12-06`, every `bin/benchmark` case ran again on every release from `v0.10.0` to `v0.13.2` (see the last table of section 1).
 
 ### 1. Blade Component Rendering Speed
 
@@ -130,6 +130,21 @@ Measured head-to-head on PHP 8.4 (`opcache.enable_cli=1`, `2026-12-03`) with **1
 | Flat zero-component `.blade.php` (`2,000` rows × 4 echoes) | `3.111 ms` (stock `e()`) | **`1.270 ms`** | **2.45x** (`-59.2%`) | `ParentEchoOptimizer` routes parent `{{ ... }}` via `EncodedHtmlEscaper` |
 | Paired card `@props` + single-key class merge (`5,000` renders) | `4.866 ms` (`v0.10.0`) | **`3.640 ms`** | **1.34x** (`-25.2%`) | Parent slot `{{ $i }}` echo also skips Laravel 13 `EncodedHtmlString` alloc |
 | Safe `@perfCache` L1 fragment hit (`2,000` hits) | `5.067 ms` (uncached) | **`3.154 ms`** | **1.61x+** | Bounded L1 memo + Laravel Cache with CSRF/Livewire/CSP-nonce guards |
+
+#### Re-run of every harness release (`v0.10.0` → `v0.13.2`, `2026-12-06`)
+
+Every `bin/benchmark` case of each git tag ran (15 cases in `v0.10.0`, 20 from `v0.11.0`, 21 from `v0.13.0`; `php -d opcache.enable_cli=1 -d opcache.file_update_protection=0 bin/benchmark --runs=7`, PHP 8.4.28, 5 rounds in a rotated order). The machine was busy (1-minute load 8.6 to 22.2 on 14 cores), so a difference under about 15% is noise. The table shows the best round in `us` per operation; the full tables, the raw JSON and the method are in [`docs/benchmarks/2026-12-06/`](docs/benchmarks/2026-12-06/README.md).
+
+| Case | `v0.10.0` | `v0.11.0` | `v0.12.0` | `v0.13.2` | `v0.10.0` → `v0.13.2` |
+|---|---:|---:|---:|---:|---:|
+| Dynamic pass-through fold (`blade.fold-dynamic-passthrough`) | `0.767` | `0.317` | `0.332` | **`0.306`** | **2.51x** |
+| Paired card + class merge (`blade.card-class-merge`) | `0.936` | `0.666` | `0.708` | **`0.634`** | **1.48x** |
+| Paired button + multi-key merge (`blade.button-multikey-merge`) | `1.624` | `1.373` | `1.406` | **`1.332`** | **1.22x** |
+| Paired leaf + static slot (`blade.leaf-static-slot`) | `0.203` | `0.207` | `0.225` | `0.211` | same |
+| HTML whitespace compactor (`html.whitespace-compactor`) | `313.2` | `313.9` | `341.9` | `313.3` | same |
+| Query digest (`query.digest-and-bottlenecks`) | `147.4` | `150.0` | `152.6` | `150.7` | same |
+
+The other Blade, HTML and query cases did not change outside the noise. Four cases are slower because later releases do more work in them, not because the same code got slower: `audit.code-auditor` and `html.auditor` (new rules and checks in `v0.11.0`), `audit.php-code-rules` (more precise rules in `v0.11.1`) and `report.page-report` (two new finding extractors in `v0.11.0`). The best-round values agree with the published `v0.10.0` and `v0.11.0` numbers above within 9%, except the flat-view case (`-17%`).
 
 ### 2. Static Code Audit (`perf:audit`) & Blade Advisor (`perf:blade-plan`)
 
