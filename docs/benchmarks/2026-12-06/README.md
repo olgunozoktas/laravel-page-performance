@@ -20,6 +20,8 @@ This report compares the built-in `bin/benchmark` cases on every release that ha
 
 ## Warning: the machine was busy
 
+A second run at a lower load is in [`../2026-12-06-low-load/`](../2026-12-06-low-load/README.md). It confirms the best-round values of this report and the three speedups. It corrects `audit.php-code-rules` at `v0.11.1` (89.9 us, not 117.7 us), and it shows that the `query.eloquent-cache-explain` step at `v0.11.1` is probably real.
+
 The 1-minute load was between 8.6 and 22.2 on 14 cores during the runs (from 03:11 to 03:19, +02:00). `bin/benchmark` marked 31 of the 41 runs as BUSY (a load of 14 or more at the start of the run): all runs of rounds 2 to 5, except `v0.13.2` in round 4. The two runs of `v0.13.2` in round 1, with the same code, differ by 27% to 63% (control drift). Over the 6 samples of `v0.13.2`, the slowest round is 1.5x to 1.7x slower than the fastest round.
 
 Thus:

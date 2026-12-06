@@ -1,0 +1,43 @@
+start 2026-12-06 03:42:20 +0200 load { 38.69 37.46 29.98 }
+quiet 2026-12-06 04:46:11 +0200 load 13.57
+r1 v0.10.0 quiet load=13.57 04:46:11
+r1 v0.10.1 quiet load=13.89 04:51:23
+r1 v0.11.0 quiet load=13.82 04:51:31
+r1 v0.11.1 quiet load=13.04 04:53:38
+r1 v0.12.0 quiet load=12.46 04:54:08
+r1 v0.13.0 quiet load=12.66 04:54:17
+r1 v0.13.1 quiet load=11.88 04:54:25
+r1 v0.13.2 quiet load=11.89 04:54:33
+r2 v0.11.0 quiet load=11.58 04:54:41
+r2 v0.11.1 quiet load=11.63 04:54:48
+r2 v0.12.0 quiet load=11.34 04:54:56
+r2 v0.13.0 quiet load=12.48 04:55:04
+r2 v0.13.1 quiet load=13.29 04:55:13
+r2 v0.13.2 quiet load=13.30 04:55:22
+r2 v0.10.0 quiet load=13.19 04:55:30
+r2 v0.10.1 quiet load=12.47 04:55:39
+r3 v0.12.0 quiet load=12.91 04:55:48
+r3 v0.13.0 quiet load=13.24 04:57:59
+r3 v0.13.1 quiet load=13.19 04:58:10
+r3 v0.13.2 quiet load=13.53 04:58:23
+r3 v0.10.0 quiet load=13.80 04:59:15
+r3 v0.10.1 quiet load=13.61 04:59:25
+r3 v0.11.0 quiet load=13.29 04:59:54
+r3 v0.11.1 quiet load=13.40 05:00:25
+r4 v0.13.1 quiet load=13.67 05:00:36
+r4 v0.13.2 quiet load=13.72 05:00:47
+r4 v0.10.0 quiet load=13.08 05:01:19
+r4 v0.10.1 quiet load=11.84 05:01:53
+r4 v0.11.0 quiet load=12.50 05:02:05
+r4 v0.11.1 quiet load=13.01 05:02:37
+r4 v0.12.0 quiet load=12.76 05:02:49
+r4 v0.13.0 quiet load=12.70 05:03:01
+r5 v0.10.0 quiet load=12.05 05:03:11
+r5 v0.10.1 quiet load=12.74 05:03:21
+r5 v0.11.0 quiet load=12.09 05:03:30
+r5 v0.11.1 quiet load=13.23 05:03:46
+r5 v0.12.0 quiet load=12.71 05:05:40
+r5 v0.13.0 quiet load=11.82 05:05:49
+r5 v0.13.1 quiet load=10.76 05:05:57
+r5 v0.13.2 quiet load=11.02 05:06:06
+end 2026-12-06 05:06:14 +0200 load { 10.39 13.68 20.84 }
