@@ -144,7 +144,9 @@ Every `bin/benchmark` case of each git tag ran (15 cases in `v0.10.0`, 20 from `
 | HTML whitespace compactor (`html.whitespace-compactor`) | `313.2` | `313.9` | `341.9` | `313.3` | same |
 | Query digest (`query.digest-and-bottlenecks`) | `147.4` | `150.0` | `152.6` | `150.7` | same |
 
-The other Blade, HTML and query cases did not change outside the noise. Four cases are slower because later releases do more work in them, not because the same code got slower: `audit.code-auditor` and `html.auditor` (new rules and checks in `v0.11.0`), `audit.php-code-rules` (more precise rules in `v0.11.1`) and `report.page-report` (two new finding extractors in `v0.11.0`). The best-round values agree with the published `v0.10.0` and `v0.11.0` numbers above within 9%, except the flat-view case (`-17%`).
+The other Blade, HTML and query cases did not change outside the noise. Four cases are slower because later releases do more work in them, not because the same code got slower: `audit.code-auditor` and `html.auditor` (new rules and checks in `v0.11.0`), `audit.php-code-rules` (more precise rules in `v0.11.1`) and `report.page-report` (two new finding extractors in `v0.11.0`, and the `livewire-lazy-candidate` check in `v0.13.0`). The best-round values agree with the published `v0.10.0` and `v0.11.0` numbers above within 9%, except the flat-view case (`-17%`).
+
+A second run at a lower load (each release started at a 1-minute load under 14; 9 of 40 runs still BUSY) is in [`docs/benchmarks/2026-12-06-low-load/`](docs/benchmarks/2026-12-06-low-load/README.md). Its best-round values for `v0.13.2` are within 7% of the table above, and it shows the same three speedups (2.49x, 1.47x, 1.23x). It also shows a step of +18% in `query.eloquent-cache-explain` at `v0.11.1` (the table-scoped `EXPLAIN` advisor, about 1 us per operation).
 
 ### 2. Static Code Audit (`perf:audit`) & Blade Advisor (`perf:blade-plan`)
 
