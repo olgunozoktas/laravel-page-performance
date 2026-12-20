@@ -5,14 +5,14 @@ Priority: **P3** (the query count of a page that memoizes with `once()` is too l
 GitHub Issue: [#117](https://github.com/olgunozoktas/laravel-page-performance/issues/117)
 Tags: idea, back-end
 Group: perf:pages
-Need: read from the code on `dev` (v0.13.3) on 2026-12-20: `grep -rn 'Once' src` finds no `Once::flush()`; `PageMeasurer::onceWarmup()` and each `PageMeasurer::once()` run `Kernel::handle()` in one PHP process, and `--as` gives the same `Authenticatable` object to each request (`SessionGuardHelper::resolveActor()` runs one time). Laravel clears the memo only in the test lifecycle (`InteractsWithTestCaseLifecycle`: `Once::flush()`). In a Laravel application, a static method that wraps a query in `once()` with the user as its argument gave 1, 0 and 0 reads for 3 in-process requests with the same user object; a real request reads 1 time. `perf:pages --queries` showed the page with 1 query less than a real request.
+Need: read from the code on `dev` (v0.13.3) on 2026-12-20: `grep -rn 'Once' src` finds no `Once::flush()`; `PageMeasurer::onceWarmup()` and each `PageMeasurer::once()` run `Kernel::handle()` in one PHP process, and `--as` gives the same `Authenticatable` object to each request (`SessionGuardHelper::resolveActor()` runs one time). Laravel clears the memo only in the test lifecycle (`InteractsWithTestCaseLifecycle`: `Once::flush()`). In a Laravel application, a static method that wraps a query in `once()`, with a closure that captures the user, gave 1, 0 and 0 reads for 3 in-process requests with the same user object; a real request reads 1 time. `perf:pages --queries` showed the page with 1 query less than a real request.
 Status legend: `- [ ]` = to do, `- [x]` = implemented
 
 ## Context
 
-Laravel's `once()` keeps a value for the life of the PHP process. Under PHP-FPM each request is a new process, so the memo starts empty. `perf:pages` sends the warm-up request and every measured request through the HTTP kernel in one process, and it never calls `Illuminate\Support\Once::flush()`. So the memo of the warm-up answers each measured request.
+Laravel's `once()` keeps a value in static state for the life of the PHP process. Under PHP-FPM, PHP clears all static state after each request, so the memo starts empty. `perf:pages` sends the warm-up request and every measured request through the HTTP kernel in one process, and it never calls `Illuminate\Support\Once::flush()`. So the memo of the warm-up answers each measured request.
 
-The memo key is the calling object (or the `Once` store itself for a static call) plus a hash of the arguments, and an object argument is compared by identity. With `--as`, the same user object goes to each request. A method such as this one is then read from the database only in the warm-up:
+The memo key is the calling object (or the `Once` store itself for a static call) plus a hash of the call site and of the values that the closure captures. A captured object is compared by identity. With `--as`, the same user object goes to each request. An object that lives across the requests (for example a container singleton) also keeps the memo of its instance methods. A method such as this one is then read from the database only in the warm-up:
 
 ```php
 final class TeamDirectory
@@ -25,7 +25,7 @@ final class TeamDirectory
 }
 ```
 
-The measured runs show 0 reads for it. The report then gives a query count and a time that are lower than a real request has, and a repeated-query defect inside one request is still found, but the base count is wrong. A reader who compares a page before and after a `once()` change sees a gain that is too large.
+The measured runs show 0 reads for it. The report then gives a query count and a time that are lower than a real request has. The report still finds a repeated query inside one request, but the base count is wrong. A reader who compares a page before and after a `once()` change sees a gain that is too large.
 
 ## Context and token budget
 
@@ -38,7 +38,7 @@ The measured runs show 0 reads for it. The report then gives a query count and a
 ## Items
 
 - [ ] [back-end] **Clear the memo before each request.** In `PageMeasurer::resetRunState()` (it runs before the warm-up and before each measured run), call `Illuminate\Support\Once::flush()`. `Once` exists in Laravel 11 and later; `composer.json` needs `laravel/framework` `^12.0|^13.0`, so no version check is needed.
-  - Tests: a test route that calls a static `once()` around a query with the signed-in user as its argument; `perf:pages --as=<user> --repeat=3 --queries` on it gives the same query count in each measured run, and it equals the count of one request in a new process (the warm-up count).
+  - Tests: a test route that calls a static `once()` around a query, with a closure that captures the signed-in user; a `PageMeasurer` with `actingAs` and 3 measured runs gives 1 query in each measured run (the warm-up does not capture queries, so assert the fixed count).
   - Tests: a route without `once()` gives the same counts as before the change.
 - [ ] [docs] **Tell users.** One README line under `perf:pages`: each measured request starts with an empty `once()` memo, as a PHP-FPM request does. One line under `## [Unreleased]` in `CHANGELOG.md`: the query count of a page that uses `once()` can go up by the reads that the warm-up hid.
 
